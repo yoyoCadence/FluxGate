@@ -1,0 +1,19 @@
+{
+  "name": "@fluxgate/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testkit": "./src/testkit.ts"
+  },
+  "dependencies": {
+    "@fluxgate/core": "*",
+    "@fluxgate/protocol": "*",
+    "@fluxgate/providers": "*",
+    "@fluxgate/relay": "*",
+    "ws": "^8.18.0"
+  }
+}

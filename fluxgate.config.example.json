@@ -1,0 +1,19 @@
+{
+  "common": {
+    "maxGlobalConcurrent": 4,
+    "queueLimit": 32,
+    "facade": { "enabled": true, "taskId": "chat.basic" }
+  },
+  "dev": {
+    "port": 8787
+  },
+  "prod": {
+    "port": 8790,
+    "adminAllowRemote": false,
+    "relay": {
+      "url": "wss://your-relay.example/connector",
+      "gatewayId": "home",
+      "tokenEnv": "FLUXGATE_RELAY_TOKEN"
+    }
+  }
+}

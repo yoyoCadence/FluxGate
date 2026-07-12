@@ -1,0 +1,31 @@
+{
+  "name": "fluxgate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FluxGate — Personal AI Gateway & Agent Runtime",
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch packages/server/src/index.ts",
+    "start": "tsx packages/server/src/index.ts",
+    "start:relay": "tsx packages/relay/src/serverMain.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -b tsconfig.json",
+    "example:chat": "tsx examples/simple-chat/src/main.ts",
+    "example:structured": "tsx examples/structured-tools/src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.5"
+  }
+}

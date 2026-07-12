@@ -1,0 +1,9 @@
+{
+  "name": "@fluxgate-examples/simple-chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fluxgate/sdk": "*"
+  }
+}

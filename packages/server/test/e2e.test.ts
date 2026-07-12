@@ -1,0 +1,256 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startTestServer } from '../src/testkit.js';
+import { FluxGateClient, FluxGateApiError } from '../../sdk/src/index.js';
+import type { RunEvent } from '@fluxgate/protocol';
+
+let server: Awaited<ReturnType<typeof startTestServer>>;
+let credential: string;
+
+async function adminApi<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await fetch(`${server.baseUrl}/admin/api${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-admin-token': server.adminToken },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = (await res.json()) as any;
+  if (!res.ok) throw new Error(`admin ${path}: ${JSON.stringify(data)}`);
+  return data as T;
+}
+
+beforeAll(async () => {
+  server = await startTestServer();
+  // register a sample A app + credential via the admin API (spec 完成標準 4/5)
+  await adminApi('/apps', 'POST', {
+    appId: 'sample-a',
+    name: 'Sample A',
+    origins: ['http://localhost:5173'],
+    allowedTasks: ['chat.basic', 'demo.summarize', 'demo.tools'],
+    registeredTools: [
+      {
+        name: 'get_local_time',
+        version: '1.0.0',
+        description: 'client time',
+        inputSchema: { type: 'object', additionalProperties: false },
+        outputSchema: { type: 'object', required: ['iso'], properties: { iso: { type: 'string' } } },
+        execution: { location: 'app_client' },
+        sideEffects: false,
+        requiredScopes: [],
+        requiresApproval: false,
+        idempotent: true,
+        timeoutMs: 10000,
+        retry: { maxAttempts: 1, backoffMs: 100 },
+        parallelizable: true,
+        audit: { logInput: true, logOutput: false }
+      }
+    ],
+    scopes: ['notes:write'],
+    quotas: { maxConcurrentRuns: 4, maxRequestsPerMinute: 600 },
+    pairing: { allowDevicePairing: true, deviceCredentialTtlDays: 30 },
+    environments: ['test']
+  });
+  const issued = await adminApi<{ token: string }>('/credentials', 'POST', { appId: 'sample-a', name: 'e2e' });
+  credential = issued.token;
+}, 30_000);
+
+afterAll(async () => {
+  await server.close();
+});
+
+describe('end-to-end sample A app (Direct Local Mode)', () => {
+  it('streams a chat run over WS and returns the final output', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const deltas: string[] = [];
+    const events: RunEvent[] = [];
+    const result = await client.run(
+      { taskId: 'chat.basic', input: { message: 'hello e2e' } },
+      {
+        onEvent: (e) => {
+          events.push(e);
+          if (e.type === 'message.delta') deltas.push(String((e.payload as { text: string }).text));
+        }
+      }
+    );
+    expect(result.output).toBe('echo: hello e2e');
+    expect(deltas.join('')).toBe('echo: hello e2e');
+    expect(result.profileId).toBe('mock-default'); // API/subscription profiles unavailable in test env
+    expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1));
+  }, 15_000);
+
+  it('exchanges a short-lived token and uses it', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const { token } = await client.exchangeToken(120);
+    expect(token.startsWith('fgt_')).toBe(true);
+    const tokenClient = new FluxGateClient({ baseUrl: server.baseUrl, token });
+    const meta = await tokenClient.meta();
+    expect(meta.protocolVersion).toBe('fluxgate/1.0');
+  });
+
+  it('runs structured output and gets validated JSON', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const result = await client.run({
+      taskId: 'demo.summarize',
+      input: { text: 'MOCK:JSON:{"title":"t","bullets":["a","b"],"sentiment":"neutral"}' }
+    });
+    expect(result.output).toEqual({ title: 't', bullets: ['a', 'b'], sentiment: 'neutral' });
+    expect(result.outputMode).toBe('json');
+  }, 15_000);
+
+  it('serves a client tool via SDK toolHandlers', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const result = await client.run(
+      { taskId: 'demo.tools', input: { message: 'MOCK:TOOL:get_local_time:{}' } },
+      { toolHandlers: { get_local_time: () => ({ iso: new Date().toISOString() }) } }
+    );
+    expect(String(result.output)).toContain('get_local_time=ok');
+  }, 15_000);
+
+  it('cancels a run via REST', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const { run } = await client.createRun({ taskId: 'chat.basic', input: { message: 'MOCK:SLEEP:8000:late' } });
+    await new Promise((r) => setTimeout(r, 150));
+    await client.cancelRun(run.runId, 'e2e cancel');
+    await expect(client.followRun(run.runId)).rejects.toMatchObject({ code: 'run.cancelled' });
+  }, 15_000);
+
+  it('replays events after the fact (crash/reconnect recovery path)', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const result = await client.run({ taskId: 'chat.basic', input: { message: 'replay' } });
+    const replay = await client.events(result.runId, 0);
+    expect(replay.events.length).toBe(result.events.length);
+    const tail = await client.events(result.runId, 2);
+    expect(tail.events[0]!.seq).toBe(3);
+    // followRun on a finished run resolves purely from replay
+    const again = await client.followRun(result.runId);
+    expect(again.output).toBe('echo: replay');
+  }, 15_000);
+
+  it('honours Idempotency-Key headers', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const a = await client.createRun({ taskId: 'chat.basic', input: { message: 'idem' }, idempotencyKey: 'e2e-key' });
+    const b = await client.createRun({ taskId: 'chat.basic', input: { message: 'idem' }, idempotencyKey: 'e2e-key' });
+    expect(b.run.runId).toBe(a.run.runId);
+    expect(b.deduped).toBe(true);
+  });
+
+  it('rejects bad origins (CSRF/origin validation)', async () => {
+    const res = await fetch(`${server.baseUrl}/v1/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}`, origin: 'http://evil.example' },
+      body: JSON.stringify({ taskId: 'chat.basic', input: { message: 'x' } })
+    });
+    expect(res.status).toBe(403);
+    const data = (await res.json()) as any;
+    expect(data.error.code).toBe('auth.origin_denied');
+  });
+
+  it('revokes credentials and immediately blocks access', async () => {
+    const issued = await adminApi<{ token: string; credential: { credentialId: string } }>('/credentials', 'POST', {
+      appId: 'sample-a',
+      name: 'to-revoke'
+    });
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential: issued.token });
+    await client.meta(); // token is not required for meta, but exercise a call anyway
+    await adminApi(`/credentials/${issued.credential.credentialId}/revoke`, 'POST');
+    await expect(client.listTasks()).rejects.toMatchObject({ code: 'auth.revoked' });
+  });
+
+  it('pairs a device and uses the device credential', async () => {
+    const { code } = await adminApi<{ code: string }>('/pairings', 'POST', { appId: 'sample-a' });
+    const deviceCred = await FluxGateClient.pair(server.baseUrl, code, 'e2e-phone');
+    expect(deviceCred.startsWith('fgk_')).toBe(true);
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential: deviceCred });
+    const tasks = await client.listTasks();
+    expect(tasks.tasks.length).toBeGreaterThan(0);
+  });
+
+  it('lists profiles with capability negotiation data', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const { profiles } = await client.listProfiles();
+    const mock = profiles.find((p) => p.profileId === 'mock-default') as { capabilities: Record<string, unknown>; available: boolean };
+    expect(mock.available).toBe(true);
+    expect(mock.capabilities.text).toBe(true);
+    expect(mock.capabilities.structuredOutput).toBe('emulated');
+  });
+});
+
+describe('admin API guard', () => {
+  it('rejects wrong admin tokens', async () => {
+    const res = await fetch(`${server.baseUrl}/admin/api/overview`, { headers: { 'x-admin-token': 'nope' } });
+    expect(res.status).toBe(401);
+  });
+});
+
+describe('connection test as a real run', () => {
+  it('creates a run, completes on mock, and records usage', async () => {
+    const { runId } = await adminApi<{ runId: string }>('/providers/test', 'POST', { profileId: 'mock-default' });
+    expect(runId).toMatch(/^run_/);
+    const deadline = Date.now() + 10_000;
+    let run: { status: string; output?: unknown } = { status: 'accepted' };
+    while (Date.now() < deadline) {
+      run = (await adminApi<{ run: { status: string; output?: unknown } }>(`/runs/${runId}`)).run;
+      if (['completed', 'failed', 'cancelled'].includes(run.status)) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(run.status).toBe('completed');
+    // events recorded and replayable
+    const ev = await adminApi<{ events: Array<{ type: string }> }>(`/runs/${runId}/events`);
+    expect(ev.events.some((e) => e.type === 'run.completed')).toBe(true);
+    // usage snapshot recorded for the console app
+    const usage = await adminApi<{ usage: Array<{ app_id: string; profile_id: string }> }>('/usage');
+    expect(usage.usage.some((u) => u.app_id === 'fluxgate-console' && u.profile_id === 'mock-default')).toBe(true);
+  }, 15_000);
+});
+
+describe('same-origin exemption (admin playground)', () => {
+  it('allows requests whose Origin equals the gateway host', async () => {
+    const origin = server.baseUrl; // e.g. http://127.0.0.1:PORT — same as Host
+    const res = await fetch(`${server.baseUrl}/v1/tasks`, {
+      headers: { authorization: `Bearer ${credential}`, origin }
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('still rejects real cross-origin requests', async () => {
+    const res = await fetch(`${server.baseUrl}/v1/tasks`, {
+      headers: { authorization: `Bearer ${credential}`, origin: 'http://evil.example' }
+    });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('OpenAI-compatible facade (partial)', () => {
+  it('answers chat completions and flags partial compat', async () => {
+    const res = await fetch(`${server.baseUrl}/compat/openai/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
+      body: JSON.stringify({ model: 'mock-default', messages: [{ role: 'user', content: 'facade hi' }] })
+    });
+    expect(res.headers.get('x-fluxgate-compat')).toBe('partial');
+    const data = (await res.json()) as any;
+    expect(data.choices[0].message.content).toContain('facade hi');
+    expect(data.usage.total_tokens).toBeGreaterThan(0);
+  }, 15_000);
+
+  it('refuses unsupported features instead of faking them', async () => {
+    const res = await fetch(`${server.baseUrl}/compat/openai/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
+      body: JSON.stringify({ model: 'mock-default', messages: [{ role: 'user', content: 'x' }], tools: [{ type: 'function' }] })
+    });
+    expect(res.status).toBe(409);
+    const data = (await res.json()) as any;
+    expect(data.error.code).toBe('capability.unsupported');
+  });
+
+  it('streams SSE chunks', async () => {
+    const res = await fetch(`${server.baseUrl}/compat/openai/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
+      body: JSON.stringify({ model: 'mock-default', stream: true, messages: [{ role: 'user', content: 'sse test' }] })
+    });
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const text = await res.text();
+    expect(text).toContain('chat.completion.chunk');
+    expect(text.trim().endsWith('data: [DONE]')).toBe(true);
+  }, 15_000);
+});

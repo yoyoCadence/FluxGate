@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FluxGate Admin</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--panel2:#1c2129;--border:#2d333b;--text:#e6edf3;--dim:#8b949e;
+        --accent:#4ea1ff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--mono:ui-monospace,Consolas,monospace}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,"Segoe UI","Noto Sans TC",sans-serif}
+  a{color:var(--accent)}
+  .layout{display:flex;min-height:100vh}
+  nav{width:210px;background:var(--panel);border-right:1px solid var(--border);padding:14px 0;position:sticky;top:0;height:100vh;overflow:auto}
+  nav h1{font-size:16px;margin:0 14px 14px;display:flex;gap:8px;align-items:center}
+  nav h1 .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  nav button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--dim);padding:8px 16px;cursor:pointer;font-size:13.5px}
+  nav button:hover{color:var(--text)}
+  nav button.active{color:var(--text);background:var(--panel2);border-left:2px solid var(--accent)}
+  nav .sep{border-top:1px solid var(--border);margin:8px 12px}
+  main{flex:1;padding:20px 26px;max-width:1200px}
+  h2{font-size:17px;margin:4px 0 14px;display:flex;align-items:center;gap:8px}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--dim);display:flex;align-items:center;gap:6px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{color:var(--dim);text-align:left;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border)}
+  td{padding:6px 8px;border-bottom:1px solid #21262d;vertical-align:top;word-break:break-word}
+  tr:hover td{background:#1a2029}
+  .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11.5px;border:1px solid var(--border)}
+  .pill.ok{color:var(--ok);border-color:var(--ok)}
+  .pill.err{color:var(--err);border-color:var(--err)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  .pill.dim{color:var(--dim)}
+  button.btn{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 12px;cursor:pointer;font-size:12.5px}
+  button.btn:hover{border-color:var(--accent)}
+  button.btn:disabled{opacity:.5;cursor:default}
+  button.btn.primary{background:#1f4b7a;border-color:#2f6cad}
+  button.btn.danger{border-color:#6e2a28;color:var(--err)}
+  button.help{width:18px;height:18px;border-radius:50%;border:1px solid var(--warn);color:var(--warn);background:none;font-weight:700;font-size:12px;line-height:1;cursor:pointer;flex:none}
+  button.help:hover{background:var(--warn);color:#000}
+  input,select,textarea{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:13px;font-family:inherit}
+  textarea{width:100%;font-family:var(--mono);min-height:110px}
+  code,pre{font-family:var(--mono);font-size:12px}
+  pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;overflow:auto;max-height:420px;white-space:pre-wrap}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px 14px}
+  .stat .n{font-size:22px;font-weight:700}
+  .stat .l{color:var(--dim);font-size:12px}
+  .muted{color:var(--dim)}
+  .warnbox{border:1px solid var(--warn);border-radius:8px;padding:10px 12px;color:var(--warn);font-size:13px;margin:10px 0}
+  .okbox{border:1px solid var(--ok);border-radius:8px;padding:10px 12px;color:var(--ok);font-size:13px;margin:10px 0}
+  #login{max-width:420px;margin:15vh auto;padding:0 20px}
+  dialog{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:10px;max-width:760px;width:92%}
+  dialog::backdrop{background:rgba(0,0,0,.65)}
+  dialog h3{margin-top:0;color:var(--text)}
+  .evt{border-left:3px solid var(--border);padding:2px 8px;margin:2px 0;font-family:var(--mono);font-size:12px}
+  .evt .t{color:var(--accent)}
+  .flexh{display:flex;gap:16px;align-items:flex-start}
+  .flexh>*{flex:1;min-width:0}
+  .kv{margin:2px 0}.kv b{color:var(--dim);font-weight:600;display:inline-block;min-width:130px}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--dim);border-top-color:var(--accent);border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px;margin-right:5px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .helpdoc h4{margin:16px 0 6px;color:var(--accent)}
+  .helpdoc p,.helpdoc li{font-size:13.5px}
+  .helpdoc code{background:var(--bg);padding:1px 5px;border-radius:4px;border:1px solid var(--border)}
+  .stepnum{display:inline-block;background:var(--panel2);border:1px solid var(--border);border-radius:50%;width:22px;height:22px;text-align:center;line-height:20px;font-size:12px;margin-right:6px;color:var(--accent)}
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <h1>FluxGate Admin</h1>
+  <p class="muted">輸入啟動時終端機顯示的 admin token(fga_…)。</p>
+  <div class="row"><input id="tokIn" type="password" style="flex:1" placeholder="fga_..."><button class="btn primary" onclick="saveTok()">登入</button></div>
+  <p id="loginErr" style="color:var(--err)"></p>
+</div>
+
+<div class="layout" id="appRoot" hidden>
+  <nav>
+    <h1><span class="dot"></span>FluxGate</h1>
+    <div id="navBtns"></div>
+    <div style="padding:14px 16px"><button class="btn" onclick="logout()">登出</button></div>
+  </nav>
+  <main id="main"></main>
+</div>
+
+<dialog id="helpDlg">
+  <h3 id="helpTitle"></h3>
+  <div id="helpBody" class="helpdoc"></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn" onclick="$('#helpDlg').close()">關閉</button></div>
+</dialog>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const js=v=>esc(JSON.stringify(v,null,2));
+let TOK=localStorage.getItem('fga')||'';
+
+async function api(path,opts={}){
+  const res=await fetch('/admin/api'+path,{...opts,headers:{'content-type':'application/json','x-admin-token':TOK,...(opts.headers||{})},body:opts.body?JSON.stringify(opts.body):undefined});
+  const data=await res.json().catch(()=>({}));
+  if(res.status===401){logout();throw new Error('unauthorized')}
+  if(!res.ok)throw new Error(data?.error?.message||('HTTP '+res.status));
+  return data;
+}
+/* public /v1 API — 模擬 App 呼叫時使用(Bearer = App 的 fgk/fgt 憑證) */
+async function papi(path,cred,opts={}){
+  const res=await fetch('/v1'+path,{...opts,headers:{'content-type':'application/json','authorization':'Bearer '+cred,...(opts.headers||{})},body:opts.body?JSON.stringify(opts.body):undefined});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){const e=new Error((data?.error?.code||'error')+': '+(data?.error?.message||('HTTP '+res.status)));e.code=data?.error?.code;throw e}
+  return data;
+}
+function saveTok(){TOK=$('#tokIn').value.trim();localStorage.setItem('fga',TOK);boot().catch(e=>$('#loginErr').textContent=e.message)}
+function logout(){localStorage.removeItem('fga');TOK='';location.reload()}
+
+/* ══════════ 說明系統:每個分頁/功能區的 (!) 都可點 ══════════ */
+const HELP={
+overview:{t:'總覽',h:`<p>顯示 Gateway 整體狀態:進行中的 Runs、待審批數、已註冊 App/憑證/任務數,以及每個 Connection Profile 的即時可用狀態。</p>
+<h4>Provider 狀態欄位</h4><ul>
+<li><b>available</b>:此 Profile 現在能不能接請求(綜合:已啟用 + CLI 已安裝/金鑰已設 + feature flag)。</li>
+<li><b>登入</b>:Codex 由 <code>codex login status</code> 判斷;Claude Code 官方沒有免額度查詢,顯示 <span class="pill warn">unknown</span>,以 Connection Test 為準。</li>
+<li><b>Connection Test</b>:對該 Profile 實際送出一個極小請求(「Reply with ok」)。<b>會建立真實 Run</b>——事件、用量、稽核都會留紀錄,可在 Runs/Usage 分頁看到。付費/訂閱 Provider 會消耗一次極小額度。</li></ul>`},
+profiles:{t:'Connection Profiles',h:`<p>Profile = 「Provider + 連線設定」。任務的 Routing 引用 Profile,而不是直接綁 Provider。</p><ul>
+<li><b>kind</b>:official_api(官方付費 API)/ subscription_local(本機訂閱 CLI)/ custom_endpoint / mock。</li>
+<li><b>apiKeyRef</b>:填「環境變數名稱」如 <code>OPENAI_API_KEY</code>,金鑰本身永遠不進資料庫。</li>
+<li><b>model</b>:留空 = 用 Provider 預設。</li>
+<li><b>enabled / environments</b>:停用或限制環境後,Routing 會自動跳過。</li></ul>
+<p>編輯方式:下方 JSON 直接改完按儲存;profileId 相同即覆蓋、不同即新增。</p>`},
+apps:{t:'Apps 與 Manifest',h:`<p>每個要接入的應用(A app)都需要一份 Manifest,宣告身分與允許面。<b>憑證只能收窄 Manifest,不能放寬。</b></p><ul>
+<li><b>origins</b>:允許的瀏覽器來源(部署網址)。瀏覽器請求的 Origin 不在名單內會被拒(403)。</li>
+<li><b>allowedTasks / allowedProfiles</b>:空陣列 = 不限制。</li>
+<li><b>registeredTools</b>:App 自己執行的工具(location: app_client / app_backend),模型呼叫時 Gateway 會經事件流轉交給 App 執行。</li>
+<li><b>scopes</b>:授權範圍,對應工具的 requiredScopes(如 notes:write)。</li>
+<li><b>quotas</b>:併發、每日 run 數、每分鐘請求數。</li>
+<li><b>pairing</b>:是否允許「配對碼 → 裝置憑證」流程(給沒有後端的裝置用)。</li></ul>
+<p><b>產生配對碼</b>:給裝置一次性兌換長效裝置憑證(10 分鐘內有效、只能用一次)。</p>`},
+credentials:{t:'Credentials',h:`<p>FluxGate 簽發的 <code>fgk_…</code> 是 <b>FluxGate 的存取憑證</b>,不是 OpenAI/Anthropic 的 Key,也無法拿去打官方 API。</p><ul>
+<li><b>簽發</b>:完整金鑰只顯示一次,資料庫只存雜湊。請立刻存到 App 後端的秘密管理。</li>
+<li><b>Revoke</b>:立即失效,不可復原(App 立刻 401)。</li>
+<li><b>Rotate</b>:撤銷舊鑰 + 簽發新鑰(一鍵換鑰)。</li>
+<li><b>短效 token</b>:App 後端可用 <code>POST /v1/auth/token</code> 把 fgk 換成 15 分鐘的 <code>fgt_…</code> 給瀏覽器用;永久憑證絕不放前端。</li>
+<li><b>最後使用</b>:可觀察憑證是否還在活動、有無異常使用。</li></ul>`},
+tasks:{t:'Task Contracts',h:`<p>每個 AI 功能 = 一份版本化契約:輸入/輸出 JSON Schema、允許的工具、路由策略、逾時/步數/重試/審批/資料保存。</p><ul>
+<li><b>outputMode</b>:text / stream_text / json(強制 Schema 驗證,失敗有受限修復輪)/ composite。</li>
+<li><b>routing.mode</b>:preferred(依序嘗試,allowFallback 才會換下一個,且會發 provider.switched 事件)/ explicit / capability / user_selected(呼叫端必須指定 profileId)。</li>
+<li><b>版本</b>:同 taskId 可存多版本;App 可 pin 版本,同 major 相容。</li>
+<li><b>environments</b>:限制任務可在哪些環境執行(dev/test/prod)。</li></ul>
+<h4>Schema 測試</h4><p>貼上 JSON Schema + 測試資料,立即驗證(支援 draft-07 與 2020-12)。</p>
+<h4>Task Test Console</h4><p>以內部 console 身分執行任務,即時看事件串流、輸出、審批彈窗,可取消。<b>測試前請選好 Profile</b>(空 = 依任務 routing)。想模擬「真實 App 用自己憑證呼叫」請改用「App 模擬器」分頁。</p>`},
+tools:{t:'Tools',h:`<p>工具是正式協議物件。模型發出的每個 Tool Call 都經過七步管線:Schema 驗證 → 任務白名單 → Scope → 審批 → 執行(逾時/重試)→ 結果驗證 → 稽核。</p><ul>
+<li><b>執行位置</b>:gateway(本機 handler)/ app_client / app_backend(經事件流交給 App 執行)。</li>
+<li><b>副作用 + 審批</b>:sideEffects=true 且政策為 if_side_effects 時,執行前會產生 Approval 等人工核准。</li>
+<li><b>模擬</b>:直接用參數呼叫 gateway 工具(有副作用的需勾選確認),驗證 Schema 與 handler,不經過模型。</li></ul>`},
+runs:{t:'Runs 與事件',h:`<p>每次任務執行都是一個 Run,事件 append-only、序號無間隙,可完整重播。</p><ul>
+<li>Connection Test、Test Console、App 模擬器、真實 App 呼叫,全部都會出現在這裡。</li>
+<li><b>事件</b>:run.accepted → run.started → message.delta*(串流)→ tool.* / approval.* → usage.updated → run.completed/failed/cancelled。</li>
+<li>provider.switched 事件 = 發生了故障轉移(絕不無聲換模型)。</li>
+<li>進行中的 Run 可在此取消。</li></ul>`},
+approvals:{t:'Approvals',h:`<p>有副作用的工具(或任務政策為 always)執行前會掛起等審批。在此核准/拒絕;逾時未處理視同拒絕(工具結果 = timeout)。</p><p>App 若被授予 <code>approvals:resolve</code> scope,也可以在它自己的 UI 處理自己的審批。</p>`},
+usage:{t:'Usage',h:`<p>每日彙總(App × Profile):runs 數、輸入/輸出 tokens、成本(Claude Code 會回報 USD 成本;訂閱型的 token 數計入你的訂閱額度)。資料來源是 Provider 回報的 usage,Run 完成時記錄。</p>`},
+relay:{t:'Relay / Connector',h:`<p>讓部署在網路上的 App 連回本機 Gateway,<b>家用網路不開任何 port</b>:本機主動出站連到雲端 Relay,App 改打 <code>https://relay/g/&lt;gatewayId&gt;/v1/…</code>,其餘(憑證、SDK、協議)完全不變。</p>
+<ol><li>雲端主機:<code>RELAY_CONNECTOR_TOKENS="home:隨機長字串" npm run start:relay</code>(前面加 HTTPS 反向代理)。</li>
+<li>本機 <code>fluxgate.config.json</code> 設 relay.url / relay.gatewayId,token 放環境變數 <code>FLUXGATE_RELAY_TOKEN</code>。</li>
+<li>本頁看連線狀態;斷線會自動指數退避重連。</li></ol>
+<p>Relay 只做認證/路由/轉送,拿不到任何 Provider 憑證。</p>`},
+audit:{t:'Audit Log',h:`<p>安全相關動作全記錄:憑證簽發/撤銷/輪替、配對、工具執行(輸入輸出依工具的 audit 設定)、審批決定、設定變更、Connection Test。<b>寫入前一律經過秘密遮罩</b>(fgk/fgt/sk-/Bearer/JWT/秘密欄位名…)。</p>`},
+settings:{t:'Settings',h:`<p><b>訂閱型 Provider feature flag</b>(預設關閉):啟用 = 允許 Gateway 呼叫你本機已登入的 codex / claude CLI,用量計入你的個人訂閱。變更立即生效並持久化。</p>
+<p>登入不在這裡做:終端機跑 <code>codex login</code>;Claude Code 跑 <code>claude</code> 後輸入 <code>/login</code>。FluxGate 永不接觸 OAuth token。</p>`},
+diag:{t:'Diagnostics',h:`<p>一鍵匯出診斷包:版本、設定(無秘密)、Provider 狀態、最近失敗的 Runs、Relay 狀態。<b>整包經過秘密遮罩</b>,可直接貼給別人或 AI 協助除錯。</p>`},
+playground:{t:'App 模擬器',h:`<p>模擬一個真實的 A 應用接入 FluxGate:<b>用你選擇的 App 憑證(fgk)呼叫公開 /v1 API</b>,和真實部署的 App 走完全相同的路徑(認證 → 任務發現 → 建立 Run → WebSocket 串流 → 工具/審批 → 結果)。</p>
+<h4>步驟</h4><ol>
+<li>選擇 App,按「簽發模擬憑證」(或貼上既有 fgk 憑證)。</li>
+<li>按「載入」— 用該憑證呼叫 <code>GET /v1/tasks</code> / <code>/v1/profiles</code>,列出的就是<b>這個 App 實際能看到的</b>任務與 Profile。</li>
+<li>編輯輸入 JSON、選任務(可選 Profile / Session),執行。</li>
+<li>右側即時顯示事件串流與輸出;工具請求可自動回應或手動輸入;審批會跳出核准視窗。</li></ol>
+<p>離開前可一鍵撤銷模擬憑證。用 mock Profile 測不耗額度;mock 指令:<code>MOCK:JSON:{...}</code>、<code>MOCK:TOOL:get_time:{}</code>、<code>MOCK:ERROR:provider.quota_exhausted</code>、<code>MOCK:SLEEP:3000:text</code>。</p>`},
+help:{t:'說明',h:'<p>完整操作說明。各分頁右上角與功能區的 <b>!</b> 圖示也會顯示對應段落。</p>'}
+};
+function helpBtn(k){return `<button class="help" title="說明" onclick="showHelp('${k}')">!</button>`}
+function showHelp(k){const t=HELP[k];if(!t)return;$('#helpTitle').textContent=t.t+' — 說明';$('#helpBody').innerHTML=t.h;$('#helpDlg').showModal()}
+
+const PAGES=[
+ ['overview','總覽 Overview'],['profiles','Connection Profiles'],['apps','Apps 與 Manifest'],
+ ['credentials','Credentials'],['tasks','Task Contracts'],['tools','Tools'],['runs','Runs 與事件'],
+ ['approvals','Approvals'],['usage','Usage'],['relay','Relay / Connector'],['audit','Audit Log'],
+ ['settings','Settings'],['diag','Diagnostics'],['sep',''],['playground','▶ App 模擬器'],['help','📖 說明']
+];
+let page='overview';
+function nav(){$('#navBtns').innerHTML=PAGES.map(([id,label])=>id==='sep'?'<div class="sep"></div>':`<button class="${page===id?'active':''}" onclick="go('${id}')">${label}</button>`).join('')}
+function go(p){page=p;nav();render().catch(showErr)}
+function showErr(e){$('#main').innerHTML=`<div class="card" style="border-color:var(--err)"><b style="color:var(--err)">錯誤:</b> ${esc(e.message)}</div>`}
+
+async function boot(){
+  await api('/overview');
+  $('#login').hidden=true;$('#appRoot').hidden=false;
+  nav();await render();
+}
+(async()=>{ if(TOK){try{await boot();return}catch(e){}} $('#login').hidden=false; })();
+
+async function render(){
+  const m=$('#main');m.innerHTML='<p class="muted"><span class="spin"></span>載入中…</p>';
+  try{ await ({overview,profiles,apps,credentials,tasks,tools,runs,approvals,usage,relay,audit,settings,diag,playground,help})[page](m); }
+  catch(e){showErr(e)}
+}
+
+/* ══════════ 各分頁 ══════════ */
+async function overview(m){
+  const d=await api('/overview');
+  m.innerHTML=`<h2>總覽 ${helpBtn('overview')}</h2>
+  <div class="grid">
+    <div class="stat"><div class="n">${d.counts.activeRuns}</div><div class="l">進行中 Runs</div></div>
+    <div class="stat"><div class="n">${d.counts.pendingApprovals}</div><div class="l">待審批 Approvals</div></div>
+    <div class="stat"><div class="n">${d.counts.apps}</div><div class="l">Apps</div></div>
+    <div class="stat"><div class="n">${d.counts.credentials}</div><div class="l">有效 Credentials</div></div>
+    <div class="stat"><div class="n">${d.counts.tasks}</div><div class="l">Task Contracts</div></div>
+    <div class="stat"><div class="n">${esc(d.env)}</div><div class="l">環境 / v${esc(d.version)}</div></div>
+  </div>
+  <h3>Provider 狀態 ${helpBtn('overview')}</h3><div class="card">${providerTable(d.providers)}</div>
+  <h3>Relay ${helpBtn('relay')}</h3><div class="card"><pre>${js(d.relay)}</pre></div>`;
+}
+function providerTable(list){
+  return `<table><tr><th>Profile</th><th>Provider</th><th>類型</th><th>模型</th><th>狀態</th><th>登入</th><th>說明</th><th style="min-width:200px">Connection Test</th></tr>`+
+  list.map(s=>{
+    const av=s.availability||{};
+    const st=av.available?'<span class="pill ok">available</span>':(s.profile.enabled?'<span class="pill err">unavailable</span>':'<span class="pill dim">disabled</span>');
+    const li=av.loggedIn===true?'<span class="pill ok">已登入</span>':av.loggedIn===false?'<span class="pill err">未登入</span>':'<span class="pill warn">unknown</span>';
+    const pid=s.profile.profileId;
+    return `<tr><td><b>${esc(pid)}</b><br><span class="muted">${esc(s.profile.name)}</span></td>
+      <td>${esc(s.profile.providerId)}</td><td>${esc(s.profile.kind)}</td><td>${esc(s.profile.model||'—')}</td>
+      <td>${st}</td><td>${li}</td><td class="muted" style="max-width:240px">${esc(av.detail||'')}</td>
+      <td><button class="btn" id="ptb-${esc(pid)}" onclick="testProfile('${esc(pid)}')">測試</button> <span id="pts-${esc(pid)}" class="muted"></span></td></tr>`;
+  }).join('')+'</table><p class="muted">Connection Test 會建立一個真實 Run(可在 Runs / Usage 分頁看到紀錄);訂閱/付費 Provider 會消耗一次極小額度。</p>';
+}
+async function testProfile(id){
+  const btn=document.getElementById('ptb-'+id), st=document.getElementById('pts-'+id);
+  if(!btn||!st)return;
+  btn.disabled=true;
+  st.innerHTML='<span class="spin"></span>已送出,測試中…';
+  const t0=Date.now();
+  try{
+    const r=await api('/providers/test',{method:'POST',body:{profileId:id}});
+    st.innerHTML='<span class="spin"></span>測試中… (run 已建立)';
+    const deadline=Date.now()+95000;
+    for(;;){
+      await new Promise(rs=>setTimeout(rs,900));
+      const run=(await api('/runs/'+r.runId)).run;
+      if(['completed','failed','cancelled'].includes(run.status)){
+        const ms=Date.now()-t0;
+        if(run.status==='completed'){
+          st.innerHTML=`<span class="pill ok">OK</span> ${ms}ms 回應:「${esc(String(run.output||'').slice(0,40))}」 <a href="#" onclick="go('runs');setTimeout(()=>viewRun('${esc(r.runId)}'),400);return false">事件</a>`;
+        }else{
+          st.innerHTML=`<span class="pill err">失敗</span> <code>${esc(run.error?.code||run.status)}</code> ${esc((run.error?.message||'').slice(0,120))} <a href="#" onclick="go('runs');setTimeout(()=>viewRun('${esc(r.runId)}'),400);return false">事件</a>`;
+        }
+        break;
+      }
+      st.innerHTML=`<span class="spin"></span>測試中… ${Math.round((Date.now()-t0)/1000)}s(狀態:${esc(run.status)})`;
+      if(Date.now()>deadline){st.innerHTML='<span class="pill err">逾時</span> 請到 Runs 分頁查看';break}
+    }
+  }catch(e){st.innerHTML=`<span class="pill err">送出失敗</span> ${esc(e.message)}`}
+  finally{btn.disabled=false}
+}
+
+async function profiles(m){
+  const d=await api('/profiles');
+  m.innerHTML=`<h2>Connection Profiles ${helpBtn('profiles')}</h2>
+  <div class="card">${providerTable((await api('/providers')).providers)}</div>
+  <h3>新增 / 編輯(JSON)${helpBtn('profiles')}</h3><div class="card">
+  <textarea id="profJson">${js(d.profiles[0]||{profileId:"my-profile",name:"My profile",providerId:"openai",kind:"official_api",model:"gpt-4.1-mini",apiKeyRef:"OPENAI_API_KEY",params:{},enabled:true,warnings:[],environments:["dev","test","prod"]})}</textarea>
+  <div class="row"><button class="btn primary" onclick="saveProfile()">儲存 Profile</button>
+  <select id="profDel">${d.profiles.map(p=>`<option>${esc(p.profileId)}</option>`).join('')}</select>
+  <button class="btn danger" onclick="delProfile()">刪除所選</button></div></div>`;
+}
+async function saveProfile(){try{await api('/profiles',{method:'POST',body:JSON.parse($('#profJson').value)});render()}catch(e){alert(e.message)}}
+async function delProfile(){if(!confirm('確定刪除?'))return;await api('/profiles/'+$('#profDel').value,{method:'DELETE'});render()}
+
+async function apps(m){
+  const d=await api('/apps');
+  m.innerHTML=`<h2>Apps 與 Manifest ${helpBtn('apps')}</h2>
+  <div class="card"><table><tr><th>App</th><th>狀態</th><th>Tasks</th><th>Origins</th><th>配對</th><th></th></tr>
+  ${d.apps.map(a=>`<tr><td><b>${esc(a.appId)}</b><br><span class="muted">${esc(a.name)}</span></td>
+    <td>${a.status==='active'?'<span class="pill ok">active</span>':'<span class="pill err">disabled</span>'}</td>
+    <td class="muted">${esc((a.allowedTasks||[]).join(', ')||'(all)')}</td>
+    <td class="muted">${esc((a.origins||[]).join(', ')||'—')}</td>
+    <td>${a.pairing?.allowDevicePairing?'允許':'—'}</td>
+    <td><button class="btn" onclick="editApp('${esc(a.appId)}')">編輯</button>
+        <button class="btn" onclick="toggleApp('${esc(a.appId)}','${a.status==='active'?'disabled':'active'}')">${a.status==='active'?'停用':'啟用'}</button>
+        <button class="btn" onclick="makePairing('${esc(a.appId)}')">產生配對碼</button></td></tr>`).join('')}
+  </table></div>
+  <h3>Manifest JSON ${helpBtn('apps')}</h3><div class="card"><textarea id="appJson" style="min-height:200px">${js(d.apps[0]||{})}</textarea>
+  <div class="row"><button class="btn primary" onclick="saveApp()">儲存 Manifest</button></div></div>
+  <h3>最近配對碼</h3><div class="card"><pre id="pairList">${js((await api('/pairings')).pairings)}</pre></div>`;
+  window.__apps=d.apps;
+}
+function editApp(id){const a=window.__apps.find(x=>x.appId===id);$('#appJson').value=JSON.stringify(a,null,2)}
+async function saveApp(){try{await api('/apps',{method:'POST',body:JSON.parse($('#appJson').value)});render()}catch(e){alert(e.message)}}
+async function toggleApp(id,status){await api(`/apps/${id}/status`,{method:'POST',body:{status}});render()}
+async function makePairing(appId){try{const r=await api('/pairings',{method:'POST',body:{appId}});alert(`配對碼: ${r.code}\n${r.expiresInMinutes} 分鐘內有效。裝置以 POST /v1/pair {code, deviceName} 兌換。`)}catch(e){alert(e.message)}}
+
+async function credentials(m){
+  const d=await api('/credentials');
+  const apps=(await api('/apps')).apps;
+  m.innerHTML=`<h2>Gateway Credentials ${helpBtn('credentials')}</h2>
+  <div class="card"><div class="row">
+    <select id="crApp">${apps.map(a=>`<option>${esc(a.appId)}</option>`).join('')}</select>
+    <input id="crName" placeholder="名稱 (e.g. prod backend)">
+    <input id="crExp" placeholder="expiresAt (ISO, 可空)">
+    <button class="btn primary" onclick="issueCred()">簽發</button>
+  </div><p class="muted">簽發後完整金鑰只顯示一次;資料庫僅存雜湊。</p></div>
+  <div class="card"><table><tr><th>ID</th><th>App</th><th>名稱</th><th>類型</th><th>狀態</th><th>最後使用</th><th>到期</th><th></th></tr>
+  ${d.credentials.map(c=>`<tr><td><code>${esc(c.credentialId)}</code></td><td>${esc(c.appId)}</td><td>${esc(c.name)}</td><td>${esc(c.kind)}</td>
+    <td>${c.status==='active'?'<span class="pill ok">active</span>':`<span class="pill err">${esc(c.status)}</span>`}</td>
+    <td class="muted">${esc(c.lastUsedAt||'—')}</td><td class="muted">${esc(c.expiresAt||'—')}</td>
+    <td>${c.status==='active'?`<button class="btn" onclick="rotateCred('${esc(c.credentialId)}')">Rotate</button>
+      <button class="btn danger" onclick="revokeCred('${esc(c.credentialId)}')">Revoke</button>`:''}</td></tr>`).join('')}
+  </table></div>`;
+}
+async function issueCred(){try{const r=await api('/credentials',{method:'POST',body:{appId:$('#crApp').value,name:$('#crName').value||'unnamed',expiresAt:$('#crExp').value||undefined}});prompt('新 Credential(只顯示這一次,請立即保存):',r.token);render()}catch(e){alert(e.message)}}
+async function rotateCred(id){if(!confirm('Rotate 會撤銷舊金鑰並簽發新金鑰,繼續?'))return;const r=await api(`/credentials/${id}/rotate`,{method:'POST'});prompt('新 Credential(只顯示這一次):',r.token);render()}
+async function revokeCred(id){if(!confirm('確定撤銷?此動作立即生效且不可復原。'))return;await api(`/credentials/${id}/revoke`,{method:'POST'});render()}
+
+async function tasks(m){
+  const d=await api('/tasks');
+  m.innerHTML=`<h2>Task Contracts ${helpBtn('tasks')}</h2>
+  <div class="card"><table><tr><th>Task</th><th>版本</th><th>輸出</th><th>Tools</th><th>Routing</th><th>環境</th><th></th></tr>
+  ${d.tasks.map(t=>`<tr><td><b>${esc(t.taskId)}</b><br><span class="muted">${esc(t.title)}</span></td><td>${esc(t.version)}</td>
+   <td>${esc(t.outputMode)}</td><td class="muted">${esc((t.allowedTools||[]).join(', ')||'—')}</td>
+   <td class="muted">${esc(t.routing.mode)} → ${esc((t.routing.profiles||[]).join(' → ')||'(any)')}</td>
+   <td class="muted">${esc((t.environments||[]).join(','))}</td>
+   <td><button class="btn" onclick="editTask('${esc(t.taskId)}','${esc(t.version)}')">編輯</button>
+       <button class="btn" onclick="openConsole('${esc(t.taskId)}')">測試</button>
+       <button class="btn danger" onclick="delTask('${esc(t.taskId)}','${esc(t.version)}')">刪除</button></td></tr>`).join('')}
+  </table></div>
+  <h3>Contract JSON ${helpBtn('tasks')}</h3><div class="card"><textarea id="taskJson" style="min-height:220px">${js(d.tasks[0]||{})}</textarea>
+  <div class="row"><button class="btn primary" onclick="saveTask()">儲存 Task</button></div></div>
+  <h3>Schema 測試 ${helpBtn('tasks')}</h3><div class="card"><div class="flexh">
+    <div><p class="muted">JSON Schema</p><textarea id="schJson">{"type":"object","required":["message"],"properties":{"message":{"type":"string"}}}</textarea></div>
+    <div><p class="muted">資料</p><textarea id="schData">{"message":"hi"}</textarea></div>
+  </div><div class="row"><button class="btn" onclick="schemaTest()">驗證</button><span id="schRes"></span></div></div>
+  ${consoleHtml()}`;
+  window.__tasks=d.tasks;
+}
+function editTask(id,v){const t=window.__tasks.find(x=>x.taskId===id&&x.version===v);$('#taskJson').value=JSON.stringify(t,null,2)}
+async function saveTask(){try{await api('/tasks',{method:'POST',body:JSON.parse($('#taskJson').value)});render()}catch(e){alert(e.message)}}
+async function delTask(id,v){if(!confirm(`刪除 ${id}@${v}?`))return;await api(`/tasks/${id}/${v}`,{method:'DELETE'});render()}
+async function schemaTest(){try{const r=await api('/schema-test',{method:'POST',body:{schema:JSON.parse($('#schJson').value),data:JSON.parse($('#schData').value)}});$('#schRes').innerHTML=r.compiles?(r.validation.ok?'<span class="pill ok">通過</span>':`<span class="pill err">失敗</span> <span class="muted">${esc((r.validation.errors||[]).join('; '))}</span>`):`<span class="pill err">schema 無法編譯</span> ${esc(r.error)}`}catch(e){alert(e.message)}}
+
+/* Task Test Console(console 身分) */
+function consoleHtml(){return `<h3>Task Test Console ${helpBtn('tasks')}</h3><div class="card">
+  <div class="row"><select id="tcTask">${(window.__tasks||[]).map(t=>`<option>${esc(t.taskId)}</option>`).join('')}</select>
+  <input id="tcProfile" placeholder="profileId (可空=依 routing)">
+  <button class="btn primary" id="tcRun" onclick="runConsole()">執行</button>
+  <button class="btn danger" id="tcCancel" onclick="cancelConsole()" disabled>取消 Run</button>
+  <span id="tcState" class="muted"></span></div>
+  <p class="muted">輸入 (JSON)</p><textarea id="tcInput">{"message":"hello from console"}</textarea>
+  <p class="muted">事件串流</p><div id="tcEvents" style="max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px"></div>
+  <p class="muted">輸出</p><pre id="tcOut">—</pre></div>`}
+function openConsole(taskId){go('tasks');setTimeout(()=>{$('#tcTask').value=taskId;$('#tcTask').scrollIntoView()},300)}
+let tcRunId=null,tcWs=null;
+async function runConsole(){
+  $('#tcEvents').innerHTML='';$('#tcOut').textContent='…';
+  $('#tcRun').disabled=true;$('#tcState').innerHTML='<span class="spin"></span>執行中…';
+  try{
+    const r=await api('/test-run',{method:'POST',body:{taskId:$('#tcTask').value,input:JSON.parse($('#tcInput').value),profileId:$('#tcProfile').value||undefined}});
+    tcRunId=r.run.runId;$('#tcCancel').disabled=false;
+    if(tcWs)tcWs.close();
+    tcWs=new WebSocket(`ws://${location.host}/admin/ws?token=${encodeURIComponent(TOK)}`);
+    let text='';
+    tcWs.onmessage=ev=>{
+      const msg=JSON.parse(ev.data);
+      if(msg.op!=='event'||msg.event.runId!==tcRunId)return;
+      const e=msg.event;
+      const div=document.createElement('div');div.className='evt';
+      div.innerHTML=`<span class="t">#${e.seq} ${esc(e.type)}</span> ${esc(JSON.stringify(e.payload).slice(0,220))}`;
+      $('#tcEvents').appendChild(div);$('#tcEvents').scrollTop=1e9;
+      if(e.type==='message.delta'&&e.payload.channel!=='thinking'){text+=e.payload.text;$('#tcOut').textContent=text}
+      const done=t=>{$('#tcCancel').disabled=true;$('#tcRun').disabled=false;$('#tcState').innerHTML=t};
+      if(e.type==='run.completed'){$('#tcOut').textContent=typeof e.payload.output==='string'?e.payload.output:JSON.stringify(e.payload.output,null,2);done(`<span class="pill ok">完成</span> via ${esc(e.payload.profileId)}`)}
+      if(e.type==='run.failed'){$('#tcOut').textContent='FAILED: '+JSON.stringify(e.payload.error,null,2);done('<span class="pill err">失敗</span>')}
+      if(e.type==='run.cancelled'){$('#tcOut').textContent='(已取消)';done('<span class="pill dim">已取消</span>')}
+      if(e.type==='approval.required'){if(confirm(`Approval required:\n${e.payload.reason}\n\n核准?`)){api(`/approvals/${e.payload.approvalId}/resolve`,{method:'POST',body:{decision:'approved'}})}else{api(`/approvals/${e.payload.approvalId}/resolve`,{method:'POST',body:{decision:'denied'}})}}
+    };
+  }catch(e){$('#tcOut').textContent='錯誤: '+e.message;$('#tcRun').disabled=false;$('#tcState').textContent=''}
+}
+async function cancelConsole(){if(tcRunId)await api(`/runs/${tcRunId}/cancel`,{method:'POST'})}
+
+async function tools(m){
+  const d=await api('/tools');
+  m.innerHTML=`<h2>Tools ${helpBtn('tools')}</h2>
+  <div class="card"><table><tr><th>名稱</th><th>版本</th><th>執行位置</th><th>副作用</th><th>需審批</th><th>Scopes</th><th></th></tr>
+  ${d.tools.map(t=>`<tr><td><b>${esc(t.name)}</b><br><span class="muted">${esc(t.description)}</span></td><td>${esc(t.version)}</td>
+   <td>${esc(t.execution.location)}</td><td>${t.sideEffects?'<span class="pill warn">yes</span>':'no'}</td>
+   <td>${t.requiresApproval===true?'always':t.requiresApproval===false?'no':'if side effects'}</td>
+   <td class="muted">${esc((t.requiredScopes||[]).join(', ')||'—')}</td>
+   <td><button class="btn" onclick="simTool('${esc(t.name)}')">模擬</button>
+       <button class="btn" onclick="editTool('${esc(t.name)}')">編輯</button></td></tr>`).join('')}
+  </table></div>
+  <h3>Tool JSON ${helpBtn('tools')}</h3><div class="card"><textarea id="toolJson">${js(d.tools[0]||{})}</textarea>
+  <div class="row"><button class="btn primary" onclick="saveTool()">儲存 Tool</button></div></div>
+  <h3>Tool 模擬 ${helpBtn('tools')}</h3><div class="card"><div class="row"><input id="simName" placeholder="tool 名稱"><input id="simArgs" placeholder='{"note":"hi"}' style="flex:1"></div>
+  <div class="row"><button class="btn" onclick="runSim()">執行模擬</button></div><pre id="simOut">—</pre></div>`;
+  window.__tools=d.tools;
+}
+function editTool(n){const t=window.__tools.find(x=>x.name===n);$('#toolJson').value=JSON.stringify(t,null,2)}
+function simTool(n){$('#simName').value=n;$('#simName').scrollIntoView()}
+async function saveTool(){try{await api('/tools',{method:'POST',body:JSON.parse($('#toolJson').value)});render()}catch(e){alert(e.message)}}
+async function runSim(){try{const r=await api(`/tools/${$('#simName').value}/simulate`,{method:'POST',body:{arguments:JSON.parse($('#simArgs').value||'{}')}});$('#simOut').textContent=JSON.stringify(r,null,2)}catch(e){$('#simOut').textContent='錯誤: '+e.message}}
+
+async function runs(m){
+  const d=await api('/runs?limit=100');
+  m.innerHTML=`<h2>Runs ${helpBtn('runs')}</h2>
+  <div class="card"><table><tr><th>Run</th><th>App</th><th>Task</th><th>狀態</th><th>Provider</th><th>用量</th><th>建立時間</th><th></th></tr>
+  ${d.runs.map(r=>`<tr><td><code>${esc(r.runId)}</code></td><td>${esc(r.appId)}</td><td>${esc(r.taskId)}</td>
+   <td>${runPill(r.status)}</td><td class="muted">${esc(r.profileId||'—')}${r.model?'<br>'+esc(r.model):''}</td>
+   <td class="muted">${r.usage?`${r.usage.inputTokens}→${r.usage.outputTokens}`:'—'}</td>
+   <td class="muted">${esc(r.createdAt.replace('T',' ').slice(0,19))}</td>
+   <td><button class="btn" onclick="viewRun('${esc(r.runId)}')">事件</button>
+   ${['completed','failed','cancelled'].includes(r.status)?'':`<button class="btn danger" onclick="cancelRun('${esc(r.runId)}')">取消</button>`}</td></tr>`).join('')}
+  </table>${d.runs.length?'':'<p class="muted">尚無 Run。到 Task Test Console、App 模擬器或按 Connection Test 都會產生 Run。</p>'}</div>
+  <div id="runDetail"></div>`;
+}
+function runPill(s){const c=s==='completed'?'ok':(s==='failed'?'err':(s==='cancelled'?'dim':'warn'));return `<span class="pill ${c}">${esc(s)}</span>`}
+async function viewRun(id){
+  const r=await api('/runs/'+id);const ev=await api(`/runs/${id}/events`);
+  $('#runDetail').innerHTML=`<h3>Run ${esc(id)}</h3><div class="card">
+   <div class="kv"><b>狀態</b>${runPill(r.run.status)}</div>
+   <div class="kv"><b>Task</b>${esc(r.run.taskId)}@${esc(r.run.taskVersion)}</div>
+   <div class="kv"><b>Provider</b>${esc(r.run.providerId||'—')} / ${esc(r.run.profileId||'—')} ${esc(r.run.model||'')}</div>
+   ${r.run.error?`<div class="kv"><b>錯誤</b><code>${esc(r.run.error.code)}</code> ${esc(r.run.error.message)}</div>`:''}
+   <div class="kv"><b>輸出</b><pre>${js(r.run.output??null)}</pre></div>
+   <div class="kv"><b>事件 (${ev.events.length})</b></div>
+   ${ev.events.map(e=>`<div class="evt"><span class="t">#${e.seq} ${esc(e.type)}</span> ${esc(JSON.stringify(e.payload).slice(0,300))}</div>`).join('')}
+  </div>`;
+  $('#runDetail').scrollIntoView();
+}
+async function cancelRun(id){await api(`/runs/${id}/cancel`,{method:'POST'});render()}
+
+async function approvals(m){
+  const p=await api('/approvals?status=pending');const all=await api('/approvals');
+  m.innerHTML=`<h2>Approvals ${helpBtn('approvals')}</h2>
+  <h3>待處理</h3><div class="card">${p.approvals.length?'':'<p class="muted">目前沒有待審批項目。</p>'}
+  ${p.approvals.map(a=>`<div class="card" style="margin:8px 0"><div class="kv"><b>Approval</b><code>${esc(a.approvalId)}</code></div>
+   <div class="kv"><b>Run</b><code>${esc(a.runId)}</code> / ${esc(a.appId)}</div>
+   <div class="kv"><b>原因</b>${esc(a.reason)}</div>
+   <div class="kv"><b>內容</b><pre>${js(a.subject)}</pre></div>
+   <div class="kv"><b>期限</b>${esc(a.expiresAt)}</div>
+   <div class="row"><button class="btn primary" onclick="resolveAp('${esc(a.approvalId)}','approved')">核准</button>
+   <button class="btn danger" onclick="resolveAp('${esc(a.approvalId)}','denied')">拒絕</button></div></div>`).join('')}</div>
+  <h3>歷史</h3><div class="card"><table><tr><th>ID</th><th>Run</th><th>狀態</th><th>原因</th><th>處理者</th><th>時間</th></tr>
+  ${all.approvals.slice(0,50).map(a=>`<tr><td><code>${esc(a.approvalId)}</code></td><td><code>${esc(a.runId)}</code></td>
+   <td>${esc(a.status)}</td><td class="muted">${esc(a.reason)}</td><td>${esc(a.resolvedBy||'—')}</td><td class="muted">${esc(a.resolvedAt||a.createdAt)}</td></tr>`).join('')}</table></div>`;
+}
+async function resolveAp(id,decision){await api(`/approvals/${id}/resolve`,{method:'POST',body:{decision}});render()}
+
+async function usage(m){
+  const d=await api('/usage');
+  m.innerHTML=`<h2>Usage ${helpBtn('usage')}</h2><div class="card"><table><tr><th>日期</th><th>App</th><th>Profile</th><th>Provider</th><th>Runs</th><th>Input</th><th>Output</th><th>成本(USD)</th></tr>
+  ${d.usage.map(u=>`<tr><td>${esc(u.day)}</td><td>${esc(u.app_id)}</td><td>${esc(u.profile_id)}</td><td>${esc(u.provider_id)}</td>
+   <td>${u.runs}</td><td>${u.input_tokens}</td><td>${u.output_tokens}</td><td>${(+u.cost_usd).toFixed(4)}</td></tr>`).join('')}
+  </table>${d.usage.length?'':'<p class="muted">尚無使用紀錄。完成任何一個 Run(含 Connection Test)後就會出現。</p>'}</div>`;
+}
+
+async function relay(m){
+  const d=await api('/relay');
+  m.innerHTML=`<h2>Relay / Connector ${helpBtn('relay')}</h2>
+  <div class="card"><pre>${js(d.relay)}</pre></div>
+  <div class="card"><h3>設定方式</h3>
+  <p><span class="stepnum">1</span>在雲端主機執行 <code>npm run start:relay</code>(設 <code>RELAY_CONNECTOR_TOKENS="home:&lt;隨機token&gt;"</code>,前面加 HTTPS 反向代理)。</p>
+  <p><span class="stepnum">2</span>本機 <code>fluxgate.config.json</code> 設定 <code>relay.url</code>(wss://…/connector)與 <code>relay.gatewayId</code>,token 放環境變數 <code>FLUXGATE_RELAY_TOKEN</code>。</p>
+  <p><span class="stepnum">3</span>部署的 A 應用改用 <code>https://relay 主機/g/&lt;gatewayId&gt;/v1/…</code> 呼叫,憑證與本機模式完全相同。</p>
+  <p class="muted">本機閘道只做出站連線;家用路由器不需開任何連接埠。Relay 不會持有 Provider 憑證。</p></div>`;
+}
+
+async function audit(m){
+  const d=await api('/audit?limit=300');
+  m.innerHTML=`<h2>Audit Log <span class="muted" style="font-size:12px">(已遮罩敏感值)</span> ${helpBtn('audit')}</h2>
+  <div class="card"><table><tr><th>時間</th><th>Actor</th><th>動作</th><th>對象</th><th>細節</th></tr>
+  ${d.audit.map(a=>`<tr><td class="muted">${esc(a.ts.replace('T',' ').slice(0,19))}</td><td>${esc(a.actor)}</td>
+   <td><code>${esc(a.action)}</code></td><td>${esc(a.subject)}</td><td class="muted"><code>${esc(JSON.stringify(a.detail??'').slice(0,160))}</code></td></tr>`).join('')}
+  </table></div>`;
+}
+
+async function settings(m){
+  const d=await api('/settings');
+  m.innerHTML=`<h2>Settings ${helpBtn('settings')}</h2>
+  <div class="warnbox"><b>訂閱型 Provider 注意事項:</b> Claude Code 與 Codex 走「本人已登入的官方 CLI」,用量計入你的個人訂閱額度。
+  FluxGate 不會讀取或轉送 OAuth Token;登入完全由官方 CLI 管理(終端機:<code>codex login</code> / <code>claude</code> 內 <code>/login</code>)。
+  啟用前請確認當下官方條款允許此類程式化使用,不確定時請改用官方 API Profile。</div>
+  <div class="card">
+   <div class="row"><label><input type="checkbox" id="setCc" ${d.settings.providers.claudeCode.enabled?'checked':''}> 啟用 Claude Code Provider(訂閱)</label></div>
+   <div class="row"><label><input type="checkbox" id="setCx" ${d.settings.providers.codex.enabled?'checked':''}> 啟用 Codex Provider(ChatGPT 訂閱)</label></div>
+   <div class="row"><button class="btn primary" onclick="saveSettings()">儲存</button></div>
+  </div>
+  <div class="card"><h3>環境</h3>
+   <div class="kv"><b>環境</b>${esc(d.settings.env)}</div>
+   <div class="kv"><b>監聽</b>${esc(d.settings.host)}:${esc(String(d.settings.port))}(預設僅 loopback)</div>
+   <div class="kv"><b>OpenAI 相容入口</b>${d.settings.facade.enabled?`啟用 → /compat/openai/v1(部分相容,task=${esc(d.settings.facade.taskId)})`:'停用'}</div>
+  </div>`;
+}
+async function saveSettings(){await api('/settings/providers',{method:'POST',body:{claudeCode:$('#setCc').checked,codex:$('#setCx').checked}});alert('已儲存(立即生效)');render()}
+
+async function diag(m){
+  const d=await api('/diagnostics');
+  m.innerHTML=`<h2>Diagnostics <span class="muted" style="font-size:12px">(secret-safe,可直接匯出)</span> ${helpBtn('diag')}</h2>
+  <div class="row"><button class="btn" onclick="dlDiag()">下載 JSON</button></div>
+  <div class="card"><pre>${js(d)}</pre></div>`;
+  window.__diag=d;
+}
+function dlDiag(){const b=new Blob([JSON.stringify(window.__diag,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='fluxgate-diagnostics.json';a.click()}
+
+/* ══════════ App 模擬器:用真實 App 憑證走公開 /v1 API ══════════ */
+let pg={cred:localStorage.getItem('fgPlayCred')||'',credId:'',ws:null,runId:null};
+async function playground(m){
+  const apps=(await api('/apps')).apps.filter(a=>a.appId!=='fluxgate-console');
+  m.innerHTML=`<h2>App 模擬器(以真實憑證走 /v1 公開 API)${helpBtn('playground')}</h2>
+  <div class="card">
+    <h3>① 憑證 ${helpBtn('credentials')}</h3>
+    <div class="row">
+      <select id="pgApp">${apps.map(a=>`<option>${esc(a.appId)}</option>`).join('')}</select>
+      <button class="btn" onclick="pgIssue()">為所選 App 簽發模擬憑證</button>
+      <button class="btn danger" id="pgRevoke" onclick="pgRevoke()" ${pg.credId?'':'disabled'}>撤銷模擬憑證</button>
+    </div>
+    <div class="row"><input id="pgCred" type="password" style="flex:1" placeholder="fgk_…(貼上既有憑證,或按上方簽發)" value="${esc(pg.cred)}">
+    <button class="btn primary" onclick="pgLoad()">載入(驗證憑證)</button><span id="pgWho" class="muted"></span></div>
+  </div>
+  <div class="card">
+    <h3>② 任務與輸入</h3>
+    <div class="row">
+      <label>Task <select id="pgTask" onchange="pgFillTemplate()"><option>—</option></select></label>
+      <label>Profile <select id="pgProfile"><option value="">(依任務 routing)</option></select></label>
+      <label>Session <input id="pgSession" placeholder="(可空)" style="width:130px"></label>
+      <label title="模型請求 client tool 時自動回應"><input type="checkbox" id="pgAutoTool" checked> 自動回應 client tools</label>
+    </div>
+    <p class="muted">輸入 JSON(必須符合該任務的 inputSchema;mock 指令如 <code>MOCK:JSON:{...}</code> 可免額度測試)</p>
+    <textarea id="pgInput">{"message":"hello from playground"}</textarea>
+    <div class="row">
+      <button class="btn primary" id="pgRun" onclick="pgRunTask()">執行 Run</button>
+      <button class="btn danger" id="pgCancel" onclick="pgCancelRun()" disabled>取消</button>
+      <span id="pgState" class="muted"></span>
+    </div>
+  </div>
+  <div class="flexh">
+    <div class="card"><h3>③ 事件串流</h3><div id="pgEvents" style="max-height:400px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px"></div></div>
+    <div class="card"><h3>④ 輸出</h3><div id="pgUsed" class="muted"></div><pre id="pgOut">—</pre></div>
+  </div>`;
+  if(pg.cred)pgLoad().catch(()=>{});
+}
+async function pgIssue(){
+  try{
+    const appId=$('#pgApp').value;
+    const r=await api('/credentials',{method:'POST',body:{appId,name:'playground-'+new Date().toISOString().slice(5,16)}});
+    pg.cred=r.token;pg.credId=r.credential.credentialId;
+    localStorage.setItem('fgPlayCred',pg.cred);
+    $('#pgCred').value=pg.cred;$('#pgRevoke').disabled=false;
+    await pgLoad();
+  }catch(e){alert(e.message)}
+}
+async function pgRevoke(){
+  if(!pg.credId){alert('只有本次簽發的憑證能在此撤銷;貼上的憑證請到 Credentials 分頁撤銷。');return}
+  await api(`/credentials/${pg.credId}/revoke`,{method:'POST'});
+  pg.cred='';pg.credId='';localStorage.removeItem('fgPlayCred');
+  $('#pgCred').value='';$('#pgWho').innerHTML='<span class="pill dim">已撤銷</span>';$('#pgRevoke').disabled=true;
+}
+async function pgLoad(){
+  pg.cred=$('#pgCred').value.trim();
+  localStorage.setItem('fgPlayCred',pg.cred);
+  $('#pgWho').innerHTML='<span class="spin"></span>驗證中…';
+  try{
+    const tasks=await papi('/tasks',pg.cred);
+    const profiles=await papi('/profiles',pg.cred);
+    window.__pgTasks=tasks.tasks;
+    $('#pgTask').innerHTML=tasks.tasks.map(t=>`<option>${esc(t.taskId)}</option>`).join('');
+    $('#pgProfile').innerHTML='<option value="">(依任務 routing)</option>'+profiles.profiles.map(p=>`<option value="${esc(p.profileId)}" ${p.available?'':'disabled'}>${esc(p.profileId)}${p.available?'':' (unavailable)'}</option>`).join('');
+    $('#pgWho').innerHTML=`<span class="pill ok">憑證有效</span> 可見任務 ${tasks.tasks.length} 個`;
+    pgFillTemplate();
+  }catch(e){$('#pgWho').innerHTML=`<span class="pill err">${esc(e.code||'失敗')}</span> ${esc(e.message)}`}
+}
+function pgFillTemplate(){
+  const t=(window.__pgTasks||[]).find(x=>x.taskId===$('#pgTask').value);
+  if(!t)return;
+  const props=t.inputSchema?.properties||{};
+  const sample={};
+  for(const[k,v]of Object.entries(props))sample[k]=v.type==='string'?(k==='message'?'hello from playground':'text'):v.type==='number'?0:v.type==='boolean'?true:v.type==='array'?[]:{};
+  $('#pgInput').value=JSON.stringify(sample,null,2);
+}
+async function pgRunTask(){
+  $('#pgEvents').innerHTML='';$('#pgOut').textContent='…';$('#pgUsed').textContent='';
+  $('#pgRun').disabled=true;$('#pgState').innerHTML='<span class="spin"></span>建立 Run…';
+  let input;
+  try{input=JSON.parse($('#pgInput').value)}catch(e){alert('輸入不是有效 JSON');$('#pgRun').disabled=false;$('#pgState').textContent='';return}
+  try{
+    const body={taskId:$('#pgTask').value,input};
+    if($('#pgProfile').value)body.profileId=$('#pgProfile').value;
+    if($('#pgSession').value)body.sessionId=$('#pgSession').value;
+    const r=await papi('/runs',pg.cred,{method:'POST',body});
+    pg.runId=r.run.runId;$('#pgCancel').disabled=false;
+    $('#pgState').innerHTML=`<span class="spin"></span>執行中 <code>${esc(pg.runId)}</code>`;
+    if(pg.ws)pg.ws.close();
+    const ws=new WebSocket(`ws://${location.host}/v1/ws?token=${encodeURIComponent(pg.cred)}`);
+    pg.ws=ws;
+    let text='';
+    ws.onopen=()=>ws.send(JSON.stringify({op:'subscribe',runId:pg.runId,afterSeq:0}));
+    ws.onmessage=async ev=>{
+      const msg=JSON.parse(ev.data);
+      if(msg.op==='error'){pgLog({seq:'-',type:'ws.error',payload:msg.error});return}
+      if(msg.op!=='event')return;
+      const e=msg.event;
+      pgLog(e);
+      if(e.type==='message.delta'&&e.payload.channel!=='thinking'){text+=e.payload.text;$('#pgOut').textContent=text}
+      if(e.type==='tool.requested'){
+        const call=e.payload.call;
+        if($('#pgAutoTool').checked){
+          let output;
+          if(call.name==='get_local_time')output={iso:new Date().toISOString()};
+          else{const s=prompt(`模型請求工具 ${call.name},輸入模擬回傳 JSON:`,'{"ok":true}');if(s===null)return;try{output=JSON.parse(s)}catch{output={raw:s}}}
+          ws.send(JSON.stringify({op:'tool_result',runId:pg.runId,result:{callId:call.callId,status:'ok',output}}));
+          pgLog({seq:'→',type:'tool_result (sent by playground)',payload:{callId:call.callId,output}});
+        }
+      }
+      if(e.type==='approval.required'){
+        const ok=confirm(`Approval required(由 admin 身分決定):\n${e.payload.reason}\n\n核准?`);
+        await api(`/approvals/${e.payload.approvalId}/resolve`,{method:'POST',body:{decision:ok?'approved':'denied'}});
+      }
+      const done=(label)=>{$('#pgCancel').disabled=true;$('#pgRun').disabled=false;$('#pgState').innerHTML=label;ws.close()};
+      if(e.type==='run.completed'){
+        $('#pgOut').textContent=typeof e.payload.output==='string'?e.payload.output:JSON.stringify(e.payload.output,null,2);
+        $('#pgUsed').innerHTML=`實際使用:<b>${esc(e.payload.profileId)}</b>(${esc(e.payload.providerId)}${e.payload.model?' / '+esc(e.payload.model):''})・tokens ${e.payload.usage?.inputTokens??'?'}→${e.payload.usage?.outputTokens??'?'}`;
+        done('<span class="pill ok">完成</span>');
+      }
+      if(e.type==='run.failed'){$('#pgOut').textContent='FAILED:\n'+JSON.stringify(e.payload.error,null,2);done('<span class="pill err">失敗</span>')}
+      if(e.type==='run.cancelled'){$('#pgOut').textContent='(已取消)';done('<span class="pill dim">已取消</span>')}
+    };
+    ws.onclose=()=>{if(!$('#pgRun').disabled)return;};
+  }catch(e){$('#pgOut').textContent='錯誤: '+e.message;$('#pgRun').disabled=false;$('#pgState').innerHTML=`<span class="pill err">${esc(e.code||'error')}</span>`}
+}
+function pgLog(e){
+  const div=document.createElement('div');div.className='evt';
+  div.innerHTML=`<span class="t">#${esc(String(e.seq))} ${esc(e.type)}</span> ${esc(JSON.stringify(e.payload).slice(0,200))}`;
+  $('#pgEvents').appendChild(div);$('#pgEvents').scrollTop=1e9;
+}
+async function pgCancelRun(){if(pg.runId)await papi(`/runs/${pg.runId}/cancel`,pg.cred,{method:'POST',body:{reason:'playground cancel'}})}
+
+/* ══════════ 說明分頁 ══════════ */
+async function help(m){
+  const order=['overview','profiles','apps','credentials','tasks','tools','runs','approvals','usage','relay','audit','settings','diag','playground'];
+  m.innerHTML=`<h2>📖 完整操作說明</h2>
+  <div class="card helpdoc">
+    <h4>FluxGate 是什麼?</h4>
+    <p>你的個人 AI Gateway:用同一套協議統一接入 OpenAI / Anthropic 官方 API 與你本人已登入的 Codex / Claude Code 訂閱 CLI,並為每個接入的應用提供獨立憑證、任務契約、事件串流、審批與稽核。</p>
+    <h4>第一次使用(5 分鐘上手)</h4>
+    <ol>
+      <li><span class="stepnum">1</span><b>看狀態</b>:總覽 → Provider 狀態。mock 永遠可用;要用官方 API 就設環境變數 <code>OPENAI_API_KEY</code> / <code>ANTHROPIC_API_KEY</code> 後重啟。</li>
+      <li><span class="stepnum">2</span><b>啟用訂閱(可選)</b>:Settings → 勾選 Claude Code / Codex(先讀警告)。登入在終端機做:<code>codex login</code>、<code>claude</code> 內 <code>/login</code>。</li>
+      <li><span class="stepnum">3</span><b>測連線</b>:總覽 → 對想用的 Profile 按「測試」,會顯示測試中進度與結果(這是真實 Run,Runs/Usage 都有紀錄)。</li>
+      <li><span class="stepnum">4</span><b>試任務</b>:Task Contracts → Test Console,或用「App 模擬器」以真實憑證完整走一遍 App 接入流程。</li>
+      <li><span class="stepnum">5</span><b>接入你的應用</b>:Apps 註冊 Manifest → Credentials 簽發 fgk → 應用用 SDK 呼叫(見 repo 的 docs/integration-guide.md,或直接把 docs/prompts/integrate-fluxgate.md 交給 AI 幫你的應用實作)。</li>
+    </ol>
+    <h4>常見問題</h4>
+    <ul>
+      <li><b>顯示未登入怎麼辦?</b> 到終端機用官方 CLI 登入(<code>codex login</code> / <code>claude</code>+<code>/login</code>)。FluxGate 刻意不代理登入、不接觸 OAuth token。</li>
+      <li><b>怎麼不花錢測試?</b> 一律先用 <code>mock-default</code> Profile;輸入 <code>MOCK:JSON:{...}</code> 等指令可模擬各種行為(見 App 模擬器說明)。</li>
+      <li><b>手機/外部裝置怎麼連?</b> 見 Relay 分頁的三步設定;應用端只要換 baseUrl,其他完全相同。</li>
+      <li><b>怎麼收回某個 App 的權限?</b> Credentials → Revoke(立即生效);或 Apps → 停用整個 App。</li>
+    </ul>
+  </div>
+  ${order.map(k=>`<div class="card helpdoc"><h4>${esc(HELP[k].t)}</h4>${HELP[k].h}</div>`).join('')}`;
+}
+</script>
+</body>
+</html>
