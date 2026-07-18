@@ -1,5 +1,7 @@
 # FluxGate — Personal AI Gateway & Agent Runtime
 
+[![CI](https://github.com/yoyoCadence/FluxGate/actions/workflows/ci.yml/badge.svg)](https://github.com/yoyoCadence/FluxGate/actions/workflows/ci.yml)
+
 FluxGate 是自架的個人 AI Gateway:用**單一版本化協議**(`fluxgate/1.0`)統一接入 OpenAI / Anthropic 官方 API、本人已登入的 **Codex CLI**(ChatGPT 訂閱)與 **Claude Code CLI**(Claude 訂閱),並為你的各個應用(A apps)提供 Task Contract、Tool Protocol、事件串流、審批、配額與稽核。
 
 FluxGate 簽發的金鑰(`fgk_…`)只是 FluxGate 的存取憑證,**不是**任何供應商的 API Key;FluxGate **絕不**讀取、複製或轉送供應商的 OAuth Token — 訂閱登入完全由官方 CLI 自行管理。
