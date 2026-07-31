@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { RunEvent, ToolDefinition } from '@fluxgate/protocol';
-import { baseTask, setupWorld, waitTerminal, makeGateway, sideEffectTool, safeTool } from './helpers.js';
+import { MockProvider } from '../../providers/src/mock.js';
+import {
+  baseTask,
+  setupWorld,
+  waitTerminal,
+  makeGateway,
+  mockProfile,
+  sideEffectTool,
+  safeTool,
+  ToolThenProviderError
+} from './helpers.js';
 
 describe('run engine — text & streaming', () => {
   it('completes a text run with ordered, gapless events', async () => {
@@ -354,6 +364,13 @@ describe('run engine — tools, permissions, approvals', () => {
 });
 
 describe('run engine — lifecycle controls', () => {
+  const toolThenErrorProfile = {
+    ...mockProfile,
+    profileId: 'tool-then-error-main',
+    providerId: 'tool-then-error',
+    name: 'Tool Then Provider Error'
+  };
+
   it('cancels a running run', async () => {
     const { gw, ctx } = setupWorld();
     const { run } = await gw.engine.createRun(ctx, { taskId: 'test.echo', input: { message: 'MOCK:SLEEP:5000:late' } });
@@ -383,6 +400,215 @@ describe('run engine — lifecycle controls', () => {
     const done = await waitTerminal(gw, run.runId);
     expect(done.status).toBe('failed');
     expect(done.attempt).toBe(3);
+  });
+
+  it('does not retry or fall back after a non-idempotent tool starts', async () => {
+    const task = baseTask({
+      taskId: 'test.non-idempotent-retry-boundary',
+      allowedTools: ['danger_tool'],
+      routing: {
+        mode: 'preferred',
+        profiles: ['tool-then-error-main', 'mock-main'],
+        requiredCapabilities: [],
+        allowFallback: true,
+        availabilityAware: true
+      },
+      retry: { maxAttempts: 2, backoffMs: 5, retryOn: ['provider.unavailable'] }
+    });
+    const gw = makeGateway({ adapters: [new ToolThenProviderError('danger_tool'), new MockProvider()] });
+    const { ctx } = setupWorld({ gw, task });
+    gw.stores.profiles.upsert(toolThenErrorProfile);
+    let executions = 0;
+    gw.registry.register('danger_tool', async () => {
+      executions++;
+      return { done: true };
+    });
+
+    const { run } = await gw.engine.createRun(ctx, { taskId: task.taskId, input: { message: 'run once' } });
+    gw.bus.subscribe(run.runId, (event) => {
+      if (event.type === 'approval.required') {
+        gw.approvals.resolve(String((event.payload as { approvalId: string }).approvalId), 'approved', 'test');
+      }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(done.status).toBe('failed');
+    expect(done.error).toMatchObject({
+      code: 'provider.unavailable',
+      retryable: false,
+      details: { automaticRetryBlocked: 'non_idempotent_tool_started', recovery: 'manual' }
+    });
+    expect(done.error?.message).toContain('verify its side effects before manually creating a new run');
+    expect(done.attempt).toBe(1);
+    expect(done.toolCalls).toBe(1);
+    expect(executions).toBe(1);
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types.filter((type) => type === 'run.started')).toHaveLength(1);
+    expect(types.filter((type) => type === 'tool.requested')).toHaveLength(1);
+    expect(types.filter((type) => type === 'tool.started')).toHaveLength(1);
+    expect(types.filter((type) => type === 'tool.completed')).toHaveLength(1);
+    expect(types).not.toContain('provider.switched');
+  });
+
+  it('does not retry when a non-idempotent tool starts but its outcome is unknown', async () => {
+    const task = baseTask({
+      taskId: 'test.non-idempotent-unknown-outcome',
+      allowedTools: ['danger_tool'],
+      routing: {
+        mode: 'preferred',
+        profiles: ['tool-then-error-main', 'mock-main'],
+        requiredCapabilities: [],
+        allowFallback: true,
+        availabilityAware: true
+      },
+      retry: { maxAttempts: 2, backoffMs: 5, retryOn: ['provider.unavailable'] }
+    });
+    const gw = makeGateway({ adapters: [new ToolThenProviderError('danger_tool'), new MockProvider()] });
+    const { ctx } = setupWorld({ gw, task });
+    gw.stores.profiles.upsert(toolThenErrorProfile);
+    let executions = 0;
+    gw.registry.register('danger_tool', async () => {
+      executions++;
+      throw new Error('connection lost after starting the side effect');
+    });
+
+    const { run } = await gw.engine.createRun(ctx, { taskId: task.taskId, input: { message: 'unknown outcome' } });
+    gw.bus.subscribe(run.runId, (event) => {
+      if (event.type === 'approval.required') {
+        gw.approvals.resolve(String((event.payload as { approvalId: string }).approvalId), 'approved', 'test');
+      }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(done.status).toBe('failed');
+    expect(done.attempt).toBe(1);
+    expect(done.toolCalls).toBe(1);
+    expect(executions).toBe(1);
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types.filter((type) => type === 'run.started')).toHaveLength(1);
+    expect(types.filter((type) => type === 'tool.requested')).toHaveLength(1);
+    expect(types.filter((type) => type === 'tool.started')).toHaveLength(1);
+    expect(types.filter((type) => type === 'tool.failed')).toHaveLength(1);
+    expect(types).not.toContain('provider.switched');
+  });
+
+  it('does not fall back after a non-retryable provider error beyond the boundary', async () => {
+    const task = baseTask({
+      taskId: 'test.non-idempotent-non-retryable-fallback',
+      allowedTools: ['danger_tool'],
+      routing: {
+        mode: 'preferred',
+        profiles: ['tool-then-error-main', 'mock-main'],
+        requiredCapabilities: [],
+        allowFallback: true,
+        availabilityAware: true
+      },
+      retry: { maxAttempts: 1, backoffMs: 5, retryOn: [] }
+    });
+    const gw = makeGateway({ adapters: [new ToolThenProviderError('danger_tool', false), new MockProvider()] });
+    const { ctx } = setupWorld({ gw, task });
+    gw.stores.profiles.upsert(toolThenErrorProfile);
+    let executions = 0;
+    gw.registry.register('danger_tool', async () => {
+      executions++;
+      return { done: true };
+    });
+
+    const { run } = await gw.engine.createRun(ctx, { taskId: task.taskId, input: { message: 'no fallback' } });
+    gw.bus.subscribe(run.runId, (event) => {
+      if (event.type === 'approval.required') {
+        gw.approvals.resolve(String((event.payload as { approvalId: string }).approvalId), 'approved', 'test');
+      }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(done.status).toBe('failed');
+    expect(done.error).toMatchObject({ code: 'provider.unavailable', retryable: false });
+    expect(done.attempt).toBe(1);
+    expect(executions).toBe(1);
+    expect(gw.bus.replay(run.runId).some((event) => event.type === 'provider.switched')).toBe(false);
+  });
+
+  it('keeps fallback available when a non-idempotent call is denied before execution', async () => {
+    const task = baseTask({
+      taskId: 'test.non-idempotent-denied-before-boundary',
+      allowedTools: ['danger_tool'],
+      routing: {
+        mode: 'preferred',
+        profiles: ['tool-then-error-main', 'mock-main'],
+        requiredCapabilities: [],
+        allowFallback: true,
+        availabilityAware: true
+      },
+      retry: { maxAttempts: 1, backoffMs: 5, retryOn: ['provider.unavailable'] }
+    });
+    const gw = makeGateway({ adapters: [new ToolThenProviderError('danger_tool'), new MockProvider()] });
+    const { ctx } = setupWorld({ gw, task });
+    gw.stores.profiles.upsert(toolThenErrorProfile);
+    let executions = 0;
+    gw.registry.register('danger_tool', async () => {
+      executions++;
+      return { done: true };
+    });
+
+    const { run } = await gw.engine.createRun(ctx, { taskId: task.taskId, input: { message: 'denied safely' } });
+    gw.bus.subscribe(run.runId, (event) => {
+      if (event.type === 'approval.required') {
+        gw.approvals.resolve(String((event.payload as { approvalId: string }).approvalId), 'denied', 'test');
+      }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(done.status).toBe('completed');
+    expect(done.profileId).toBe('mock-main');
+    expect(done.attempt).toBe(2);
+    expect(executions).toBe(0);
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types).not.toContain('tool.started');
+    expect(types.filter((type) => type === 'provider.switched')).toHaveLength(1);
+  });
+
+  it('keeps retry and fallback enabled after an idempotent tool', async () => {
+    const task = baseTask({
+      taskId: 'test.idempotent-retry-boundary',
+      allowedTools: ['safe_tool'],
+      routing: {
+        mode: 'preferred',
+        profiles: ['tool-then-error-main', 'mock-main'],
+        requiredCapabilities: [],
+        allowFallback: true,
+        availabilityAware: true
+      },
+      retry: { maxAttempts: 2, backoffMs: 5, retryOn: ['provider.unavailable'] }
+    });
+    const gw = makeGateway({ adapters: [new ToolThenProviderError('safe_tool'), new MockProvider()] });
+    const { ctx } = setupWorld({ gw, task });
+    gw.stores.profiles.upsert(toolThenErrorProfile);
+    let executions = 0;
+    gw.registry.register('safe_tool', async () => {
+      executions++;
+      return { done: true };
+    });
+
+    const { run } = await gw.engine.createRun(ctx, { taskId: task.taskId, input: { message: 'safe retry' } });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(done.status).toBe('completed');
+    expect(done.profileId).toBe('mock-main');
+    expect(done.attempt).toBe(3);
+    expect(done.toolCalls).toBe(2);
+    expect(executions).toBe(2);
+    const events = gw.bus.replay(run.runId);
+    const types = events.map((event) => event.type);
+    expect(types.filter((type) => type === 'run.started')).toHaveLength(3);
+    expect(types.filter((type) => type === 'tool.requested')).toHaveLength(2);
+    expect(types.filter((type) => type === 'tool.started')).toHaveLength(2);
+    expect(types.filter((type) => type === 'tool.completed')).toHaveLength(2);
+    expect(types.filter((type) => type === 'provider.switched')).toHaveLength(1);
+    expect(events.find((event) => event.type === 'provider.switched')?.payload).toMatchObject({
+      fromProfileId: 'tool-then-error-main',
+      toProfileId: 'mock-main'
+    });
   });
 
   it('falls back to the next candidate and records provider.switched', async () => {

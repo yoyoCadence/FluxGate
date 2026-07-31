@@ -39,6 +39,8 @@ export interface ToolCallEnvironment {
   approvalMode: TaskContract['approval']['mode'];
   approvalTimeoutMs: number;
   signal: AbortSignal;
+  /** Called after every safety gate passes, before any runtime can observe or execute the call. */
+  onExecutionStarted?: (call: ToolCall, def: ToolDefinition) => void;
   /** Dispatches a call to the connected app client/backend and awaits its result. */
   dispatchClientTool: (call: ToolCall, def: ToolDefinition) => Promise<ToolResult>;
 }
@@ -115,6 +117,8 @@ export class ToolPipeline {
         return this.audit(env, call, { callId: call.callId, status, error: `approval ${decision}` }, `approval.${decision}`, true);
       }
     }
+
+    env.onExecutionStarted?.(call, def);
 
     // The request is actionable by app-side SDKs. Do not publish it until
     // validation, permission, scope and approval gates have all passed;

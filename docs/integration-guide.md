@@ -77,7 +77,7 @@ const resumed = await client.followRun(runId);        // 程序重啟後接續
 const { events } = await client.events(runId, lastSeq); // 純 REST 重播
 ```
 
-錯誤都是 `FluxGateApiError { code, message, retryable }` — 對 `retryable: true`(如 `provider.rate_limited`、`gateway.offline`)做退避重試,其餘直接呈現給使用者。
+錯誤都是 `FluxGateApiError { code, message, retryable }`。只對**該次錯誤實例**的 `retryable: true` 做退避重試，不可只看 `provider.*` code 推斷；同一 live Run 內，非冪等工具開始執行後，即使原始 Provider error 通常可重試，FluxGate 也會回 `retryable:false`。此時先讓使用者核對外部副作用，再明確建立新 Run 或採取補償動作。`Idempotency-Key` 只去重建立 Run，不能把 Tool 本身變成冪等。
 
 ## 5. 定義自己的 Task Contract
 

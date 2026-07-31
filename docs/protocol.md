@@ -58,6 +58,8 @@ Context 是帶中繼資料的項目陣列,**永不**粗暴串成無限制 prompt
 
 client/backend 執行的工具:模型提出的 call 先在 Gateway 內完成 schema、permission、scope 與必要審批；**只有全部通過後** Gateway 才發出可執行的 `tool.requested`/`tool.started` 事件 → 應用執行 → 以 WS `tool_result` 或 `POST /v1/runs/:id/tool-results` 回傳。被拒絕或審批未通過的 call 不會送到 App 執行。事件送出與 waiter 建立之間若發生極快回覆，結果會先被緩衝，不會遺失。
 
+`idempotent:false` 的工具一旦進入 Runtime Execution，該 Run 即跨越不可自動重放邊界；判斷依據是 `idempotent`，不是 `sideEffects`。即使工具之後逾時、回傳錯誤或結果驗證失敗，也不能假設沒有副作用。此後若 Provider 失敗，剩餘的 Task retry 與 Provider fallback 都會被抑制；`run.failed` 保留原 Provider error code，但將 `retryable` 設為 `false` 並要求先人工核對工具結果，再明確建立新 Run 或採取補償動作。冪等工具與尚未開始執行的 call 維持原有 retry/fallback 行為。
+
 ## 5. Event Protocol
 
 Append-only、每個 run 內以 `seq`(從 1 起、無間隙)全序,**先落庫再廣播**,因此 `afterSeq` 重播與即時串流保證無縫接合。
@@ -77,7 +79,7 @@ Provider 原始輸出**永不**直接轉交 A;Adapter 先正規化為 ProviderEv
 - `capability` — 取第一個滿足 `requiredCapabilities` 的 profile
 - `user_selected` — 請求必須帶 `profileId`(限 `profiles[]` 內)
 
-隱含能力需求:`outputMode: json` ⇒ `structuredOutput`;有 `allowedTools` ⇒ `tools`;`stream_text` ⇒ `streaming`。`availabilityAware: true` 會先跳過離線 profile。**任何 Provider 切換都會發出 `provider.switched` 事件並記錄於結果 — 絕不無聲換模型。**
+隱含能力需求:`outputMode: json` ⇒ `structuredOutput`;有 `allowedTools` ⇒ `tools`;`stream_text` ⇒ `streaming`。`availabilityAware: true` 會先跳過離線 profile。**任何 Provider 切換都會發出 `provider.switched` 事件並記錄於結果 — 絕不無聲換模型。**但非冪等工具開始執行後禁止切換 Provider，以免 fallback 重放副作用。
 
 ## 7. Capability Negotiation
 
@@ -98,7 +100,7 @@ Provider 原始輸出**永不**直接轉交 A;Adapter 先正規化為 ProviderEv
 
 Run 狀態機:`accepted → queued? → running ⇄ awaiting_tool/awaiting_approval → completed | failed | cancelled`。
 
-每個 Run 都有:deadline(`timeoutMs`)、`maxSteps`、`maxToolCalls`、取消訊號、重試預算(僅 retryable 錯誤)、每 App 併發上限與全域佇列 — **不存在無界 Agent Loop**。
+每個 Run 都有:deadline(`timeoutMs`)、`maxSteps`、`maxToolCalls`、取消訊號、重試預算(僅 retryable 錯誤，且尚未跨越非冪等工具執行邊界)、每 App 併發上限與全域佇列 — **不存在無界 Agent Loop**。
 
 Session:`POST /v1/sessions` 建立;Run 帶 `sessionId` 即接續。API 型 Provider 用正規化 transcript;CLI 型 Provider 映射原生 session(claude `--resume`、codex `exec resume`),記於 `providerSessionId`。Gateway 重啟後,飛行中的 Run 標記 `failed(gateway.offline, retryable)` — 事件可完整重播,client 以 `followRun`/`afterSeq` 恢復。
 

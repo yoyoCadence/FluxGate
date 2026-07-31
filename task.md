@@ -36,10 +36,6 @@
 
 ## Next
 
-### FG-002 — P0 — 非冪等工具執行後禁止 run-level 自動重試／fallback
-
-`runAttempt()` 失敗時會重建 `toolRounds` 並重跑整個 provider attempt；已執行的非冪等工具可能再次被模型呼叫，違反「非冪等工具永不自動重試」。在 runtime execution 開始時記錄不可重試邊界；後續 provider 錯誤應保留失敗並要求人工恢復。加入「tool 成功、下一輪 provider 失敗」的重複副作用反例測試。
-
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions
 
 Credential 必須只能收窄 Manifest。目前 origins/profile filters 會被 credential 覆蓋，scopes 以聯集計算，tool pipeline 漏掉 App tool 上限，task discovery 漏 credential filter，App environment 與 rate-limit 上界亦不完整。建立共用 effective-permissions API，讓簽發、HTTP、WS、discovery、routing、approval 與 tool pipeline 共用；空陣列語意需分別處理 allowlist（不限）與 scopes/origins（無授權）。
@@ -47,6 +43,10 @@ Credential 必須只能收窄 Manifest。目前 origins/profile filters 會被 c
 ### FG-004 — P0 — Relay 對未認證 frame fail closed
 
 公開 `/connector` 與本機 connector 對 `JSON.parse` 後的任意值直接存取 `frame.t`／token；`null`、錯型 token 或特殊 gatewayId 可在未認證階段拋出未捕捉例外並終止 Relay。加入 runtime schema、frame/queue 大小上限、own-key token lookup、protocol-version 驗證及 callback 邊界 catch；用 malformed/fuzz frame 與 aborted upload 測試。
+
+### FG-021 — P1 — 持久化非冪等工具邊界以收緊 crash recovery
+
+FG-002 的 guard 僅存在於 live Run 記憶體；若 Gateway 在非冪等工具開始後崩潰，`recoverInterrupted()` 仍會回 `gateway.offline, retryable:true`，整合端可能建立新 Run 而重複副作用。將第一個非冪等 execution boundary 持久化，讓 crash recovery 回不可自動重試並要求人工核對；加入「工具開始 → 模擬重啟 → recovery」反例測試。
 
 ### FG-005 — P1 — 真正落實 dataRetention
 
@@ -74,7 +74,7 @@ Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀�
 
 ### FG-011 — P1 — 為真實 Provider adapters 建立 contract tests
 
-目前 80 個修正後測試主要由 Mock 驅動，OpenAI、Anthropic、Codex、Claude Code 沒有 adapter 專屬測試。以錄製／手寫 fixture 驗證 streaming、tools、usage、session、abort、incomplete、quota/rate-limit 與 malformed native events，不消耗真實額度。
+目前 85 個修正後測試主要由 Mock 驅動，OpenAI、Anthropic、Codex、Claude Code 沒有 adapter 專屬測試。以錄製／手寫 fixture 驗證 streaming、tools、usage、session、abort、incomplete、quota/rate-limit 與 malformed native events，不消耗真實額度。
 
 ### FG-015 — P1 — Approval 必須遵守 run cancellation／deadline
 
@@ -108,11 +108,23 @@ json/composite task 可缺 output schema、protocolVersion 接受任意值、cat
 
 `maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；usage aggregation 固定 `providerReported:true` 且漏 cached tokens；native session resume 只比 providerId，可能跨 profile/model 沿用。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
 
+### FG-020 — P2 — SDK 保留完整錯誤契約
+
+HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 處理 `run.failed` event 時只保留 code/message/retryable，遺失 details、providerId 與 runId；同一錯誤經 REST 與 WS 會得到不同資訊。統一 SDK 的錯誤正規化與型別，為 HTTP、run event、subscription error 加一致性測試。
+
 ## Blocked
 
 - 無。
 
 ## Done
+
+### FG-002 — P0 — 非冪等工具執行後禁止 run-level 自動重試／fallback（2026-07-31）
+
+- 在 schema、permission、scope、approval 全部通過後，且任何 App/runtime 可觀察工具前，依 `idempotent:false` 記錄 run-scoped execution boundary。
+- 邊界後的 Provider error 保留原 code/provider/run 資訊，但強制 `retryable:false`、停止剩餘 attempt 與 fallback，並要求人工核對副作用後再建立新 Run。
+- 驗證工具成功、結果未知、非 retryable Provider error 都不會重放；安全閘門拒絕與冪等工具仍維持原有 retry/fallback。
+- 更新 protocol、安全模型與整合指引；crash recovery 的持久化邊界與 SDK 完整錯誤資訊分別列為 FG-021、FG-020，未擴張本分支。
+- 驗證：targeted core 39/39、full suite 85/85、`npm run typecheck` 與 `git diff --check` 通過。
 
 ### FG-001 — P0 — 在所有安全閘門通過後才 dispatch App 工具（2026-07-31）
 

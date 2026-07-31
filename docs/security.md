@@ -18,7 +18,7 @@
 - 只綁 `127.0.0.1`;Admin API 預設拒絕非 loopback 來源(`adminAllowRemote` 需顯式開啟並自備 TLS 前端)
 - 訂閱型 Provider 預設停用(feature flag + UI 警告)
 - CLI Provider:read-only 沙盒、空 workspace、內建工具停用、`--ignore-user-config`;**不使用任何 dangerously-skip 模式**
-- 有副作用的 Tool 預設需要人工審批;非冪等 Tool 永不自動重試
+- 有副作用的 Tool 預設需要人工審批；非冪等 Tool 一旦開始執行，即使結果未知，同一 live Run 收到後續 Provider error 時也會阻止 retry/fallback，並將該錯誤標為不可自動重試
 - `sensitivity: secret` 的 context 拒絕送往任何 Provider
 - Prod 憑證/任務與 dev 完全分離(環境檢查在驗證層)
 

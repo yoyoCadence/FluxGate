@@ -99,6 +99,7 @@ FluxGate 的 Context Protocol 已內建:sensitivity(**`secret` 一律拒送 Prov
 - Tool 應呼叫 A 已存在的 Service/Use Case,不要複製業務邏輯。
 - 不要讓模型直接組合任意 SQL、Shell 或內部 URL;若 AI 只需要產生參數,讓 AI 回傳結構化資料,由 A 的既有程式執行。
 - A 端執行的工具(`execution.location: "app_client"` 或 `"app_backend"`)在 Manifest 的 `registeredTools` 宣告;FluxGate 先完成 Schema/權限/scope/必要審批，通過後才發出可執行的 `tool.requested` 事件；A 以 SDK `toolHandlers` 或 `POST /v1/runs/:id/tool-results` 回傳，結果驗證與稽核仍由 FluxGate 管線處理。被拒絕或未獲批准的 call 不會送到 A 執行。
+- `idempotent:false` 的工具一旦開始執行，同一 live Run 收到後續 Provider error 時，FluxGate 會阻止 retry/fallback；即使工具回傳錯誤或逾時，也必須先人工核對副作用，不能假設可安全重放。
 
 ## 九、Provider Capability
 
@@ -114,7 +115,7 @@ FluxGate 的 Context Protocol 已內建:sensitivity(**`secret` 一律拒送 Prov
 
 FluxGate 的錯誤是封閉列舉 `{code, message, retryable}`(常用碼見事實表);SDK 拋 `FluxGateApiError`。A 端至少區分呈現:認證失敗/憑證被撤銷、FluxGate 離線(`gateway.offline`,retryable)、Relay 離線、Provider 未登入/離線、額度耗盡(`provider.quota_exhausted`)、rate limited、能力不支援、輸入/輸出驗證失敗、Tool 被拒、審批被拒、逾時、已取消、內部錯誤。
 
-不要把所有錯誤都顯示成「AI 發生錯誤」。根據 A 的功能判斷:是否可重試(依 `retryable`)、是否可改用 Official API、是否可離線完成、是否應保留草稿、是否讓使用者換 Connection、重試是否可能重複副作用(用 `idempotencyKey` 防重)。
+不要把所有錯誤都顯示成「AI 發生錯誤」。嚴格依**該次錯誤實例**的 `retryable` 判斷，不可只憑 error code 自動重試或換 Provider。若 message 指出非冪等工具已開始，停止自動化並要求使用者先核對副作用，再明確建立新 Run 或採取補償動作；`idempotencyKey` 只去重建立 Run，不能讓 Tool 副作用變成冪等。其餘再依 A 的功能判斷是否可改用 Official API、離線完成、保留草稿或讓使用者換 Connection。
 
 ## 十二、測試
 
