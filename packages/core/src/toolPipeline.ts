@@ -116,6 +116,11 @@ export class ToolPipeline {
       }
     }
 
+    // The request is actionable by app-side SDKs. Do not publish it until
+    // validation, permission, scope and approval gates have all passed;
+    // otherwise a client could execute a side effect before authorization.
+    this.bus.emit(env.runId, 'tool.requested', { call });
+
     // 5. runtime execution (with timeout + retry budget)
     this.bus.emit(env.runId, 'tool.started', { callId: call.callId, name: call.name, location: def.execution.location });
     let result: ToolResult;

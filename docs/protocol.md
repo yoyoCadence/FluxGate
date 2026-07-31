@@ -56,7 +56,7 @@ Context 是帶中繼資料的項目陣列,**永不**粗暴串成無限制 prompt
 → 6 Result Validation(outputSchema)→ 7 Audit Logging(遮罩後)
 ```
 
-client/backend 執行的工具:Gateway 發出 `tool.requested`/`tool.started` 事件 → 應用執行 → 以 WS `tool_result` 或 `POST /v1/runs/:id/tool-results` 回傳。早到的結果會被緩衝,不會因審批延遲而遺失。
+client/backend 執行的工具:模型提出的 call 先在 Gateway 內完成 schema、permission、scope 與必要審批；**只有全部通過後** Gateway 才發出可執行的 `tool.requested`/`tool.started` 事件 → 應用執行 → 以 WS `tool_result` 或 `POST /v1/runs/:id/tool-results` 回傳。被拒絕或審批未通過的 call 不會送到 App 執行。事件送出與 waiter 建立之間若發生極快回覆，結果會先被緩衝，不會遺失。
 
 ## 5. Event Protocol
 
