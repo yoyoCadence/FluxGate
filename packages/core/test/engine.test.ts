@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RunEvent } from '@fluxgate/protocol';
+import type { RunEvent, ToolDefinition } from '@fluxgate/protocol';
 import { baseTask, setupWorld, waitTerminal, makeGateway, sideEffectTool, safeTool } from './helpers.js';
 
 describe('run engine — text & streaming', () => {
@@ -77,6 +77,12 @@ describe('run engine — structured output', () => {
 
 describe('run engine — tools, permissions, approvals', () => {
   const toolTask = baseTask({ taskId: 'test.tools', allowedTools: ['safe_tool', 'danger_tool', 'client_tool'] });
+  const clientDanger: ToolDefinition = {
+    ...sideEffectTool,
+    name: 'client_danger',
+    execution: { location: 'app_client' }
+  };
+  const clientDangerTask = baseTask({ taskId: 'test.client-approval', allowedTools: ['client_danger'] });
 
   it('executes a gateway tool through the pipeline and audits it', async () => {
     const { gw, ctx } = setupWorld({ task: toolTask });
@@ -144,6 +150,171 @@ describe('run engine — tools, permissions, approvals', () => {
     const done = await waitTerminal(gw, run.runId);
     expect(done.status).toBe('completed');
     expect(String(done.output)).toContain('danger_tool=denied');
+  });
+
+  it('does not dispatch a client tool with invalid arguments', async () => {
+    const { gw, ctx } = setupWorld({
+      task: clientDangerTask,
+      appPatch: { registeredTools: [clientDanger] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: clientDangerTask.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{"x":"not-a-number"}' }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=error');
+    const types = gw.bus.replay(run.runId).map((e) => e.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not dispatch a client tool denied by the task', async () => {
+    const task = baseTask({ taskId: 'test.client-task-denied', allowedTools: ['safe_tool'] });
+    const { gw, ctx } = setupWorld({
+      task,
+      appPatch: { registeredTools: [clientDanger] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: task.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{}' }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=denied');
+    const types = gw.bus.replay(run.runId).map((e) => e.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not dispatch a client tool denied by the credential', async () => {
+    const { gw } = setupWorld({
+      task: clientDangerTask,
+      appPatch: { registeredTools: [clientDanger] }
+    });
+    const restricted = gw.auth.issueCredential('test-app', {
+      name: 'restricted tool credential',
+      allowedTools: ['safe_tool']
+    });
+    const restrictedCtx = gw.auth.verifyCredentialToken(restricted.token);
+    const { run } = await gw.engine.createRun(restrictedCtx, {
+      taskId: clientDangerTask.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{}' }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=denied');
+    const types = gw.bus.replay(run.runId).map((e) => e.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not dispatch a client tool without its required scope', async () => {
+    const { gw, ctx } = setupWorld({
+      task: clientDangerTask,
+      appPatch: { registeredTools: [clientDanger], scopes: [] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: clientDangerTask.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{}' }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=denied');
+    const types = gw.bus.replay(run.runId).map((e) => e.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not dispatch a client tool when approval times out', async () => {
+    const task = baseTask({
+      taskId: 'test.client-approval-timeout',
+      allowedTools: ['client_danger'],
+      approval: { mode: 'tools_with_side_effects', timeoutMs: 100 }
+    });
+    const { gw, ctx } = setupWorld({
+      task,
+      appPatch: { registeredTools: [clientDanger] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: task.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{}' }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=timeout');
+    const types = gw.bus.replay(run.runId).map((e) => e.type);
+    expect(types).toContain('approval.required');
+    expect(types).toContain('approval.resolved');
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not dispatch a client tool before side-effect approval', async () => {
+    const { gw, ctx } = setupWorld({
+      task: clientDangerTask,
+      appPatch: { registeredTools: [clientDanger] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: clientDangerTask.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{}' }
+    });
+    let dispatches = 0;
+    gw.bus.subscribe(run.runId, (e) => {
+      if (e.type === 'tool.requested') {
+        dispatches++;
+        gw.engine.submitToolResult(ctx, run.runId, {
+          callId: String((e.payload as { call: { callId: string } }).call.callId),
+          status: 'ok',
+          output: { done: true }
+        });
+      }
+      if (e.type === 'approval.required') {
+        expect(dispatches).toBe(0);
+        gw.approvals.resolve(String((e.payload as { approvalId: string }).approvalId), 'denied', 'test');
+      }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=denied');
+    expect(dispatches).toBe(0);
+    expect(gw.bus.replay(run.runId).some((e) => e.type === 'tool.started')).toBe(false);
+  });
+
+  it('dispatches an approved client tool only after approval resolves', async () => {
+    const { gw, ctx } = setupWorld({
+      task: clientDangerTask,
+      appPatch: { registeredTools: [clientDanger] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: clientDangerTask.taskId,
+      input: { message: 'MOCK:TOOL:client_danger:{}' }
+    });
+    gw.bus.subscribe(run.runId, (e) => {
+      if (e.type === 'approval.required') {
+        gw.approvals.resolve(String((e.payload as { approvalId: string }).approvalId), 'approved', 'test');
+      }
+      if (e.type === 'tool.requested') {
+        gw.engine.submitToolResult(ctx, run.runId, {
+          callId: String((e.payload as { call: { callId: string } }).call.callId),
+          status: 'ok',
+          output: { done: true }
+        });
+      }
+    });
+
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('completed');
+    expect(String(done.output)).toContain('client_danger=ok');
+    const types = gw.bus.replay(run.runId).map((e) => e.type);
+    expect(types.indexOf('approval.resolved')).toBeLessThan(types.indexOf('tool.requested'));
+    expect(types.indexOf('tool.requested')).toBeLessThan(types.indexOf('tool.started'));
   });
 
   it('times out approvals', async () => {

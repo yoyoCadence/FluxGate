@@ -98,7 +98,7 @@ FluxGate 的 Context Protocol 已內建:sensitivity(**`secret` 一律拒送 Prov
 
 - Tool 應呼叫 A 已存在的 Service/Use Case,不要複製業務邏輯。
 - 不要讓模型直接組合任意 SQL、Shell 或內部 URL;若 AI 只需要產生參數,讓 AI 回傳結構化資料,由 A 的既有程式執行。
-- A 端執行的工具(`execution.location: "app_client"` 或 `"app_backend"`)在 Manifest 的 `registeredTools` 宣告;執行時 FluxGate 發 `tool.requested` 事件,A 以 SDK `toolHandlers` 或 `POST /v1/runs/:id/tool-results` 回傳,Schema/權限/審批/稽核由 FluxGate 管線處理。
+- A 端執行的工具(`execution.location: "app_client"` 或 `"app_backend"`)在 Manifest 的 `registeredTools` 宣告;FluxGate 先完成 Schema/權限/scope/必要審批，通過後才發出可執行的 `tool.requested` 事件；A 以 SDK `toolHandlers` 或 `POST /v1/runs/:id/tool-results` 回傳，結果驗證與稽核仍由 FluxGate 管線處理。被拒絕或未獲批准的 call 不會送到 A 執行。
 
 ## 九、Provider Capability
 

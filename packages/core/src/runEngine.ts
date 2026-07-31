@@ -521,7 +521,6 @@ export class RunEngine {
           this.bus.emit(run.runId, 'message.delta', { text: ev.text, channel: 'thinking' });
           break;
         case 'tool_call':
-          this.bus.emit(run.runId, 'tool.requested', { call: ev.call });
           calls.push(ev.call);
           break;
         case 'usage':
@@ -559,8 +558,8 @@ export class RunEngine {
   private earlyToolResults = new Map<string, ToolResult>(); // `${runId}:${callId}` → result
 
   private dispatchClientTool(run: RunRecord, call: ToolCall, _def: ToolDefinition): Promise<ToolResult> {
-    // The app may have answered already (tool.requested reached it before the
-    // pipeline finished approval) — consume the buffered result.
+    // The app may answer synchronously as soon as the authorized
+    // tool.requested event is fanned out, before this waiter is installed.
     const early = this.earlyToolResults.get(`${run.runId}:${call.callId}`);
     if (early) {
       this.earlyToolResults.delete(`${run.runId}:${call.callId}`);
@@ -591,7 +590,7 @@ export class RunEngine {
     if (TERMINAL_RUN_STATUSES.has(run.status)) throw new FluxGateError('request.invalid', `run is ${run.status}`);
     const waiter = this.toolWaiters.get(runId)?.get(result.callId);
     if (!waiter) {
-      // Buffer early results so approval latency can't drop them.
+      // Buffer early results so the dispatch/waiter race cannot drop them.
       this.earlyToolResults.set(`${runId}:${result.callId}`, result);
       setTimeout(() => this.earlyToolResults.delete(`${runId}:${result.callId}`), 10 * 60_000).unref?.();
       return;
