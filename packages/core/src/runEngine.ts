@@ -38,6 +38,17 @@ export interface EngineConfig {
   availabilityTtlMs: number;
 }
 
+interface NonIdempotentExecutionBoundary {
+  callId: string;
+  toolName: string;
+  attempt: number;
+  profileId: string;
+}
+
+interface RunRetryGuard {
+  boundary?: NonIdempotentExecutionBoundary;
+}
+
 export class RunEngine {
   private controllers = new Map<string, AbortController>();
   private queue: Array<{ runId: string; ctx: AuthContext }> = [];
@@ -211,6 +222,7 @@ export class RunEngine {
 
   private async executeRun(run: RunRecord, ctx: AuthContext, task: TaskContract, request: RunRequest): Promise<void> {
     const controller = new AbortController();
+    const retryGuard: RunRetryGuard = {};
     this.controllers.set(run.runId, controller);
     const deadlineMs = new Date(run.deadlineAt ?? Date.now() + task.timeoutMs).getTime() - Date.now();
     const deadlineTimer = setTimeout(() => controller.abort(new FluxGateError('run.timeout', `run exceeded ${task.timeoutMs}ms deadline`)), Math.max(deadlineMs, 1));
@@ -243,13 +255,17 @@ export class RunEngine {
           if (controller.signal.aborted) throw abortReason(controller);
           run.attempt++;
           try {
-            await this.runAttempt(run, ctx, task, request, candidate, controller.signal);
+            await this.runAttempt(run, ctx, task, request, candidate, controller.signal, retryGuard);
             return; // success
           } catch (err) {
             const e = FluxGateError.from(err, 'provider.error');
             if (e.code === 'run.cancelled' || e.code === 'run.timeout') throw e;
             // Validation/permission failures are contract errors — never retried.
             const retriable = e.retryable || task.retry.retryOn.includes(e.code);
+            const wouldReenterProvider = retriable || e.code.startsWith('provider.');
+            if (retryGuard.boundary && wouldReenterProvider) {
+              throw suppressAutomaticRetry(e, retryGuard.boundary, run.runId);
+            }
             lastError = e;
             if (retriable && attempt < task.retry.maxAttempts) {
               await sleepAbortable(task.retry.backoffMs * attempt, controller.signal);
@@ -286,7 +302,8 @@ export class RunEngine {
     task: TaskContract,
     request: RunRequest,
     candidate: RouteCandidate,
-    signal: AbortSignal
+    signal: AbortSignal,
+    retryGuard: RunRetryGuard
   ): Promise<void> {
     const { profile, adapter } = candidate;
     const caps = adapter.capabilities(profile);
@@ -392,6 +409,16 @@ export class RunEngine {
               approvalMode: task.approval.mode,
               approvalTimeoutMs: task.approval.timeoutMs,
               signal,
+              onExecutionStarted: (startedCall, def) => {
+                if (!def.idempotent && !retryGuard.boundary) {
+                  retryGuard.boundary = {
+                    callId: startedCall.callId,
+                    toolName: startedCall.name,
+                    attempt: run.attempt,
+                    profileId: profile.profileId
+                  };
+                }
+              },
               dispatchClientTool: (c, def) => this.dispatchClientTool(run, c, def)
             },
             call
@@ -666,6 +693,34 @@ export class RunEngine {
   get activeRunCount(): number {
     return this.runningCount;
   }
+}
+
+function suppressAutomaticRetry(
+  error: FluxGateError,
+  boundary: NonIdempotentExecutionBoundary,
+  runId: string
+): FluxGateError {
+  return new FluxGateError(
+    error.code,
+    `${error.message}. Automatic retry and provider fallback were suppressed because non-idempotent tool '${boundary.toolName}' started; verify its side effects before manually creating a new run.`,
+    {
+      retryable: false,
+      providerId: error.providerId,
+      runId: error.runId ?? runId,
+      cause: error,
+      details: {
+        ...error.details,
+        automaticRetryBlocked: 'non_idempotent_tool_started',
+        automaticRetrySuppressed: true,
+        manualRecoveryRequired: true,
+        recovery: 'manual',
+        toolName: boundary.toolName,
+        callId: boundary.callId,
+        attempt: boundary.attempt,
+        profileId: boundary.profileId
+      }
+    }
+  );
 }
 
 function hashStable(v: unknown): string {

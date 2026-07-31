@@ -23,6 +23,46 @@ export class FlakyProvider implements ProviderAdapter {
   }
 }
 
+/** Requests one tool, then fails on the following provider round. */
+export class ToolThenProviderError implements ProviderAdapter {
+  readonly info = {
+    providerId: 'tool-then-error',
+    name: 'Tool Then Provider Error',
+    vendor: 'test',
+    integration: 'mock' as const
+  };
+
+  constructor(
+    private readonly toolName: string,
+    private readonly retryable = true
+  ) {}
+
+  capabilities() {
+    return emptyCapabilities({ text: true, streaming: true, tools: true, cancellation: true });
+  }
+
+  async checkAvailability(profile: ConnectionProfile) {
+    return { available: true, enabled: profile.enabled, checkedAt: new Date().toISOString() };
+  }
+
+  async *execute(spec: import('@fluxgate/protocol').ProviderRunSpec): AsyncIterable<import('@fluxgate/protocol').ProviderEvent> {
+    if ((spec.toolRounds?.length ?? 0) === 0) {
+      yield {
+        type: 'tool_call',
+        call: { callId: `call-${spec.runId}-${this.toolName}`, name: this.toolName, arguments: {} }
+      };
+      yield { type: 'done', stopReason: 'tool_calls' };
+      return;
+    }
+    yield {
+      type: 'error',
+      code: 'provider.unavailable',
+      message: 'provider failed after the tool result',
+      retryable: this.retryable
+    };
+  }
+}
+
 /** Adapter whose availability check always fails — for provider-offline tests. */
 export class OfflineProvider implements ProviderAdapter {
   readonly info = { providerId: 'offline', name: 'Offline', vendor: 'test', integration: 'mock' as const };
