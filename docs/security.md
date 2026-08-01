@@ -13,6 +13,8 @@
 
 每個憑證可限制:App、Origin、Task、Tool、Profile、workspace、scope、併發、到期、裝置、環境(dev/test/prod 憑證互不通用)、rate limit;支援 Revoke(立即)、Rotate(舊鑰即刻失效)、Disable、last-used 記錄。
 
+有效權限一律由 App 與 Credential 交集產生。allowlist 的空陣列表示「不額外限制」；`origins`／`scopes` 的空陣列表示「零授權」。簽發 API 省略 grant 欄位時會明確複製 App 當下 grant，顯式 `[]` 則 fail closed。在套用 request limiting 的受保護 API 路徑，App limit 與 Credential 自訂 limiter 會同時執行。
+
 ## Secure defaults
 
 - 只綁 `127.0.0.1`;Admin API 預設拒絕非 loopback 來源(`adminAllowRemote` 需顯式開啟並自備 TLS 前端)
@@ -21,6 +23,7 @@
 - 有副作用的 Tool 預設需要人工審批；非冪等 Tool 一旦開始執行，即使結果未知，同一 live Run 收到後續 Provider error 時也會阻止 retry/fallback，並將該錯誤標為不可自動重試
 - `sensitivity: secret` 的 context 拒絕送往任何 Provider
 - Prod 憑證/任務與 dev 完全分離(環境檢查在驗證層)
+- Credential 的 Task/Profile/Tool/Origin/Scope/Environment/Concurrency 不得放寬 App；每次 credential/token 認證都會以目前 Manifest 重新取交集（既有長連線的即時重驗另見 `task.md` FG-009）
 
 ## 傳輸與 Web 防護
 

@@ -110,8 +110,7 @@ function handleAppSocket(gw: Gateway, ws: WebSocket, auth: AuthContext): void {
           break;
         }
         case 'approval': {
-          const scopes = new Set([...auth.app.scopes, ...auth.credential.scopes]);
-          if (!scopes.has('approvals:resolve')) throw new FluxGateError('auth.scope_denied', "scope 'approvals:resolve' required");
+          if (!gw.auth.hasScope(auth, 'approvals:resolve')) throw new FluxGateError('auth.scope_denied', "scope 'approvals:resolve' required");
           const approval = gw.stores.approvals.get(String(msg.approvalId ?? ''));
           if (!approval || approval.appId !== auth.app.appId) throw new FluxGateError('run.not_found', 'approval not found');
           const decision = msg.decision === 'approved' ? 'approved' : 'denied';

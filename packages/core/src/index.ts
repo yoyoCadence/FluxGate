@@ -3,6 +3,7 @@ export * from './stores.js';
 export * from './ids.js';
 export * from './crypto.js';
 export * from './redact.js';
+export * from './effectivePermissions.js';
 export * from './auth.js';
 export * from './eventBus.js';
 export * from './approvals.js';

@@ -13,6 +13,10 @@ import { Stores } from './stores.js';
 import { RunEventBus } from './eventBus.js';
 import { ApprovalManager } from './approvals.js';
 import { redactValue } from './redact.js';
+import {
+  allowsTool,
+  type EffectivePermissions
+} from './effectivePermissions.js';
 
 export type GatewayToolHandler = (args: unknown, ctx: { runId: string; appId: string; signal: AbortSignal }) => Promise<unknown>;
 
@@ -33,6 +37,7 @@ export interface ToolCallEnvironment {
   runId: string;
   app: AppManifest;
   credential: CredentialSpec;
+  permissions: EffectivePermissions;
   task: TaskContract;
   /** name → definition; merged from gateway catalogue + run clientTools. */
   toolDefs: Map<string, { def: ToolDefinition; source: 'gateway' | 'client' }>;
@@ -88,14 +93,14 @@ export class ToolPipeline {
         return this.audit(env, call, { callId: call.callId, status: 'denied', error: `client tool '${call.name}' is not registered in the app manifest` }, 'tool.permission_denied', true);
       }
     }
-    // credential-level narrowing
-    if (env.credential.allowedTools.length > 0 && !env.credential.allowedTools.includes(call.name)) {
-      return this.audit(env, call, { callId: call.callId, status: 'denied', error: `credential does not allow tool '${call.name}'` }, 'tool.permission_denied', true);
+    // App ∩ Credential narrowing (source-aware: registeredTools is the App
+    // ceiling for client tools; allowedTools is the ceiling for gateway tools).
+    if (!allowsTool(env.permissions, call.name, source)) {
+      return this.audit(env, call, { callId: call.callId, status: 'denied', error: `effective permissions do not allow tool '${call.name}'` }, 'tool.permission_denied', true);
     }
 
     // 3. scope check
-    const grantedScopes = new Set([...env.app.scopes, ...env.credential.scopes]);
-    const missing = def.requiredScopes.filter((s) => !grantedScopes.has(s));
+    const missing = def.requiredScopes.filter((scope) => !env.permissions.scopes.has(scope));
     if (missing.length > 0) {
       return this.audit(env, call, { callId: call.callId, status: 'denied', error: `missing scopes: ${missing.join(', ')}` }, 'tool.permission_denied', true);
     }

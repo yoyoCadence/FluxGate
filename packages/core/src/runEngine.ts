@@ -30,6 +30,7 @@ import { AuthService, type AuthContext } from './auth.js';
 import { resolveRoute, type RouteCandidate } from './routing.js';
 import { buildPrompt } from './contextBuilder.js';
 import { newId, nowIso } from './ids.js';
+import { allowsTool, hasRequiredScopes } from './effectivePermissions.js';
 
 export interface EngineConfig {
   env: 'dev' | 'test' | 'prod';
@@ -165,10 +166,7 @@ export class RunEngine {
   /* ── scheduling / queue ───────────────────────────────────────────── */
 
   private schedule(run: RunRecord, ctx: AuthContext, task: TaskContract, request: RunRequest): void {
-    const appLimit = Math.min(
-      ctx.app.quotas.maxConcurrentRuns,
-      ctx.credential.maxConcurrentRuns ?? Number.POSITIVE_INFINITY
-    );
+    const appLimit = ctx.permissions.maxConcurrentRuns;
     const appActive = this.stores.runs.countActiveByApp(ctx.app.appId) - 1; // exclude this run
     const mustQueue = this.runningCount >= this.config.maxGlobalConcurrent || appActive >= appLimit;
 
@@ -228,7 +226,8 @@ export class RunEngine {
     const deadlineTimer = setTimeout(() => controller.abort(new FluxGateError('run.timeout', `run exceeded ${task.timeoutMs}ms deadline`)), Math.max(deadlineMs, 1));
 
     try {
-      const needsTools = task.allowedTools.length > 0;
+      const exposedToolDefs = this.exposedToolDefinitions(ctx, task);
+      const needsTools = exposedToolDefs.size > 0;
       const candidates = await resolveRoute({
         task,
         requestedProfileId: request.profileId,
@@ -255,7 +254,7 @@ export class RunEngine {
           if (controller.signal.aborted) throw abortReason(controller);
           run.attempt++;
           try {
-            await this.runAttempt(run, ctx, task, request, candidate, controller.signal, retryGuard);
+            await this.runAttempt(run, ctx, task, request, candidate, exposedToolDefs, controller.signal, retryGuard);
             return; // success
           } catch (err) {
             const e = FluxGateError.from(err, 'provider.error');
@@ -302,6 +301,7 @@ export class RunEngine {
     task: TaskContract,
     request: RunRequest,
     candidate: RouteCandidate,
+    toolDefs: ReadonlyMap<string, { def: ToolDefinition; source: 'gateway' | 'client' }>,
     signal: AbortSignal,
     retryGuard: RunRetryGuard
   ): Promise<void> {
@@ -336,26 +336,20 @@ export class RunEngine {
       structuredInstruction
     });
 
-    // Tools EXPOSED to the provider: only the task's allowed tools.
-    const toolDefs = new Map<string, { def: ToolDefinition; source: 'gateway' | 'client' }>();
-    for (const name of task.allowedTools) {
-      const clientDef = ctx.app.registeredTools.find((t) => t.name === name);
-      if (clientDef) {
-        toolDefs.set(name, { def: clientDef, source: 'client' });
-        continue;
-      }
-      const def = this.stores.tools.get(name);
-      if (def) toolDefs.set(name, { def, source: 'gateway' });
-    }
     // Tools KNOWN to the pipeline: the full catalogue, so a model calling a
     // known-but-not-allowed tool is reported as permission_denied (not
     // "unknown"), and truly unknown names still fail the lookup step.
     const pipelineDefs = new Map(toolDefs);
-    for (const def of this.stores.tools.list()) {
-      if (!pipelineDefs.has(def.name)) pipelineDefs.set(def.name, { def, source: 'gateway' });
+    for (const { name } of this.stores.tools.list()) {
+      if (pipelineDefs.has(name)) continue;
+      const latest = this.stores.tools.get(name);
+      if (latest) pipelineDefs.set(name, { def: latest, source: 'gateway' });
     }
     for (const def of ctx.app.registeredTools) {
-      if (!pipelineDefs.has(def.name)) pipelineDefs.set(def.name, { def, source: 'client' });
+      // App-registered definitions shadow same-named gateway tools even when
+      // the effective policy kept them out of provider exposure. Otherwise a
+      // forced call could be reinterpreted as a less-restricted gateway tool.
+      pipelineDefs.set(def.name, { def, source: 'client' });
     }
 
     const usageTotal: Usage = { inputTokens: 0, outputTokens: 0, providerReported: true };
@@ -404,6 +398,7 @@ export class RunEngine {
               runId: run.runId,
               app: ctx.app,
               credential: ctx.credential,
+              permissions: ctx.permissions,
               task,
               toolDefs: pipelineDefs,
               approvalMode: task.approval.mode,
@@ -578,6 +573,34 @@ export class RunEngine {
       }
     }
     return { text, calls, stopReason, usage, sessionId, modelUsed };
+  }
+
+  private exposedToolDefinitions(
+    ctx: AuthContext,
+    task: TaskContract
+  ): Map<string, { def: ToolDefinition; source: 'gateway' | 'client' }> {
+    const definitions = new Map<string, { def: ToolDefinition; source: 'gateway' | 'client' }>();
+    for (const name of task.allowedTools) {
+      const clientDef = ctx.app.registeredTools.find((tool) => tool.name === name);
+      if (clientDef) {
+        if (
+          allowsTool(ctx.permissions, name, 'client') &&
+          hasRequiredScopes(ctx.permissions, clientDef.requiredScopes)
+        ) {
+          definitions.set(name, { def: clientDef, source: 'client' });
+        }
+        continue;
+      }
+      const gatewayDef = this.stores.tools.get(name);
+      if (
+        gatewayDef &&
+        allowsTool(ctx.permissions, name, 'gateway') &&
+        hasRequiredScopes(ctx.permissions, gatewayDef.requiredScopes)
+      ) {
+        definitions.set(name, { def: gatewayDef, source: 'gateway' });
+      }
+    }
+    return definitions;
   }
 
   /* ── client tool dispatch ─────────────────────────────────────────── */

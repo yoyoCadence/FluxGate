@@ -9,7 +9,7 @@ import {
   validateJson
 } from '@fluxgate/protocol';
 import type { AuthContext, Gateway } from '@fluxgate/core';
-import { newId, nowIso, redactValue } from '@fluxgate/core';
+import { newId, nowIso, redactValue, resolveEffectivePermissions } from '@fluxgate/core';
 import { Router, isLoopback, type HttpContext } from './http.js';
 import type { ServerConfig } from './config.js';
 import { publicRun } from './api.js';
@@ -359,21 +359,23 @@ export function registerAdminApi(router: Router, deps: AdminDeps): void {
 export function consoleAuthContext(gw: Gateway): AuthContext {
   const app = gw.stores.apps.get('fluxgate-console');
   if (!app) throw new FluxGateError('app.not_found', 'console app missing (seed did not run)');
+  const credential: AuthContext['credential'] = {
+    credentialId: 'console',
+    appId: app.appId,
+    name: 'admin console',
+    kind: 'app_backend',
+    allowedTasks: [],
+    allowedTools: [],
+    allowedProfiles: [],
+    origins: [],
+    scopes: app.scopes,
+    environment: gw.env,
+    status: 'active'
+  };
   return {
     app,
-    credential: {
-      credentialId: 'console',
-      appId: app.appId,
-      name: 'admin console',
-      kind: 'app_backend',
-      allowedTasks: [],
-      allowedTools: [],
-      allowedProfiles: [],
-      origins: [],
-      scopes: app.scopes,
-      environment: gw.env,
-      status: 'active'
-    },
+    credential,
+    permissions: resolveEffectivePermissions(app, credential),
     via: 'credential'
   };
 }

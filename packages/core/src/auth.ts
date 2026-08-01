@@ -1,5 +1,6 @@
 import {
   FluxGateError,
+  CredentialSpecSchema,
   type AppManifest,
   type CredentialSpec,
   type TaskContract
@@ -14,10 +15,17 @@ import {
   generatePairingCode
 } from './crypto.js';
 import { newId, nowIso } from './ids.js';
+import {
+  allows,
+  assertCredentialNarrowing,
+  resolveEffectivePermissions,
+  type EffectivePermissions
+} from './effectivePermissions.js';
 
 export interface AuthContext {
   app: AppManifest;
   credential: CredentialSpec;
+  permissions: EffectivePermissions;
   via: 'credential' | 'token';
 }
 
@@ -37,26 +45,7 @@ export class AuthService {
     const app = this.stores.apps.get(appId);
     if (!app) throw new FluxGateError('app.not_found', `unknown app: ${appId}`);
     const { credentialId, token, secretHash } = generateCredentialToken();
-    const spec: CredentialSpec = {
-      credentialId,
-      appId,
-      name: opts.name,
-      kind: opts.kind ?? 'app_backend',
-      allowedTasks: opts.allowedTasks ?? [],
-      allowedTools: opts.allowedTools ?? [],
-      allowedProfiles: opts.allowedProfiles ?? [],
-      origins: opts.origins ?? [],
-      scopes: opts.scopes ?? [],
-      workspace: opts.workspace,
-      environment: opts.environment ?? this.env,
-      maxConcurrentRuns: opts.maxConcurrentRuns,
-      rateLimit: opts.rateLimit,
-      expiresAt: opts.expiresAt,
-      deviceId: opts.deviceId,
-      status: 'active',
-      createdAt: nowIso(),
-      rotatedFrom: opts.rotatedFrom
-    };
+    const spec = this.prepareCredential(app, credentialId, opts);
     this.stores.credentials.insert(spec, secretHash);
     this.stores.audit.append('admin', 'credential.issue', credentialId, { appId, name: opts.name });
     return { spec, token };
@@ -85,8 +74,24 @@ export class AuthService {
     if (!app.pairing.allowDevicePairing) {
       throw new FluxGateError('auth.scope_denied', `app ${appId} does not allow device pairing`);
     }
+    // Materialize omitted grants when the code is created, then validate
+    // again on redemption in case the Manifest is narrowed in between.
+    const preview = this.prepareCredential(app, 'pairing_preview', {
+      ...spec,
+      name: spec.name ?? 'pairing preview'
+    });
     const code = generatePairingCode();
-    this.stores.pairings.create(code, appId, spec, ttlMs);
+    this.stores.pairings.create(code, appId, {
+      ...spec,
+      allowedTasks: preview.allowedTasks,
+      allowedTools: preview.allowedTools,
+      allowedProfiles: preview.allowedProfiles,
+      origins: preview.origins,
+      scopes: preview.scopes,
+      environment: preview.environment,
+      maxConcurrentRuns: preview.maxConcurrentRuns,
+      rateLimit: preview.rateLimit
+    }, ttlMs);
     this.stores.audit.append('admin', 'pairing.create', appId);
     return code;
   }
@@ -96,16 +101,21 @@ export class AuthService {
     if (!pairing) throw new FluxGateError('auth.invalid_credential', 'invalid or expired pairing code');
     const app = this.stores.apps.get(pairing.appId);
     if (!app) throw new FluxGateError('app.not_found', 'app removed');
+    if (!app.pairing.allowDevicePairing) {
+      throw new FluxGateError('auth.scope_denied', `app ${pairing.appId} no longer allows device pairing`);
+    }
     const deviceId = newId('dev');
-    this.stores.devices.upsert(deviceId, pairing.appId, deviceName);
     const ttlDays = app.pairing.deviceCredentialTtlDays;
-    const issued = this.issueCredential(pairing.appId, {
+    const options = {
       ...pairing.spec,
       name: `device:${deviceName}`,
       kind: 'device',
       deviceId,
       expiresAt: new Date(Date.now() + ttlDays * 86_400_000).toISOString()
-    });
+    } satisfies Partial<CredentialSpec> & { name: string };
+    this.prepareCredential(app, 'pairing_redeem_preview', options);
+    this.stores.devices.upsert(deviceId, pairing.appId, deviceName);
+    const issued = this.issueCredential(pairing.appId, options);
     this.stores.audit.append('device', 'pairing.complete', pairing.appId, { deviceId, deviceName });
     return issued;
   }
@@ -153,13 +163,19 @@ export class AuthService {
     }
     const app = this.stores.apps.get(spec.appId);
     if (!app) throw new FluxGateError('app.not_found', 'app for credential not found or disabled');
+    if (!app.environments.includes(spec.environment)) {
+      throw new FluxGateError(
+        'auth.environment_denied',
+        `credential environment '${spec.environment}' is not enabled by app '${app.appId}'`
+      );
+    }
     // Throttled last-used bookkeeping (once/min per credential).
     const last = this.lastTouch.get(spec.credentialId) ?? 0;
     if (Date.now() - last > 60_000) {
       this.lastTouch.set(spec.credentialId, Date.now());
       this.stores.credentials.touch(spec.credentialId);
     }
-    return { app, credential: spec, via };
+    return { app, credential: spec, permissions: resolveEffectivePermissions(app, spec), via };
   }
 
   exchangeToken(credentialToken: string, ttlSeconds = 900): { token: string; expiresAt: string } {
@@ -180,20 +196,17 @@ export class AuthService {
   /* ── authorization checks ─────────────────────────────────────────── */
 
   checkOrigin(ctx: AuthContext, origin?: string): void {
-    const allowed = ctx.credential.origins.length > 0 ? ctx.credential.origins : ctx.app.origins;
     if (!origin) return; // non-browser client
-    if (allowed.length === 0) {
-      throw new FluxGateError('auth.origin_denied', 'browser origin present but app has no allowed origins configured');
+    if (ctx.permissions.origins.size === 0) {
+      throw new FluxGateError('auth.origin_denied', 'browser origin present but the effective permission set has no allowed origins');
     }
-    if (!allowed.includes(origin)) {
+    if (!ctx.permissions.origins.has(origin)) {
       throw new FluxGateError('auth.origin_denied', `origin not allowed: ${origin}`);
     }
   }
 
   authorizeTask(ctx: AuthContext, task: TaskContract): void {
-    const manifestAllows = ctx.app.allowedTasks.length === 0 || ctx.app.allowedTasks.includes(task.taskId);
-    const credAllows = ctx.credential.allowedTasks.length === 0 || ctx.credential.allowedTasks.includes(task.taskId);
-    if (!manifestAllows || !credAllows) {
+    if (!allows(ctx.permissions.allowedTasks, task.taskId)) {
       throw new FluxGateError('auth.scope_denied', `task '${task.taskId}' not allowed for this app/credential`);
     }
     if (!task.environments.includes(ctx.credential.environment)) {
@@ -202,28 +215,83 @@ export class AuthService {
   }
 
   allowedProfileIds(ctx: AuthContext): string[] | null {
-    const cred = ctx.credential.allowedProfiles;
-    const app = ctx.app.allowedProfiles;
-    if (cred.length > 0) return cred;
-    if (app.length > 0) return app;
-    return null; // no restriction
+    return ctx.permissions.allowedProfiles === null
+      ? null
+      : [...ctx.permissions.allowedProfiles];
+  }
+
+  allowsTask(ctx: AuthContext, taskId: string): boolean {
+    return allows(ctx.permissions.allowedTasks, taskId);
+  }
+
+  hasScope(ctx: AuthContext, scope: string): boolean {
+    return ctx.permissions.scopes.has(scope);
   }
 
   checkRateLimit(ctx: AuthContext): void {
-    const rl = ctx.credential.rateLimit ?? {
-      requests: ctx.app.quotas.maxRequestsPerMinute,
-      perSeconds: 60
-    };
-    const key = ctx.credential.credentialId;
     const now = Date.now();
-    const windowStart = now - rl.perSeconds * 1000;
-    const hits = (this.windows.get(key) ?? []).filter((t) => t > windowStart);
-    if (hits.length >= rl.requests) {
-      throw new FluxGateError('auth.rate_limited', `rate limit exceeded (${rl.requests}/${rl.perSeconds}s)`, {
-        details: { retryAfterMs: hits[0]! + rl.perSeconds * 1000 - now }
-      });
+    const windows = ctx.permissions.rateLimits.map((rule) => {
+      const windowStart = now - rule.perSeconds * 1000;
+      return {
+        rule,
+        hits: (this.windows.get(rule.key) ?? []).filter((time) => time > windowStart)
+      };
+    });
+    for (const { rule, hits } of windows) {
+      if (hits.length >= rule.requests) {
+        throw new FluxGateError('auth.rate_limited', `${rule.source} rate limit exceeded (${rule.requests}/${rule.perSeconds}s)`, {
+          details: { retryAfterMs: hits[0]! + rule.perSeconds * 1000 - now, source: rule.source }
+        });
+      }
     }
-    hits.push(now);
-    this.windows.set(key, hits);
+    for (const { rule, hits } of windows) {
+      hits.push(now);
+      this.windows.set(rule.key, hits);
+    }
+  }
+
+  private prepareCredential(
+    app: AppManifest,
+    credentialId: string,
+    opts: Partial<CredentialSpec> & { name: string }
+  ): CredentialSpec {
+    if (opts.appId !== undefined && opts.appId !== app.appId) {
+      throw new FluxGateError('request.invalid', `credential.appId must match '${app.appId}'`);
+    }
+    const candidate = {
+      credentialId,
+      appId: app.appId,
+      name: opts.name,
+      kind: opts.kind === undefined ? 'app_backend' : opts.kind,
+      allowedTasks: opts.allowedTasks === undefined ? [] : opts.allowedTasks,
+      allowedTools: opts.allowedTools === undefined ? [] : opts.allowedTools,
+      allowedProfiles: opts.allowedProfiles === undefined ? [] : opts.allowedProfiles,
+      origins: opts.origins === undefined ? [...app.origins] : opts.origins,
+      scopes: opts.scopes === undefined ? [...app.scopes] : opts.scopes,
+      workspace: opts.workspace,
+      environment: opts.environment === undefined ? this.env : opts.environment,
+      maxConcurrentRuns: opts.maxConcurrentRuns,
+      rateLimit: opts.rateLimit,
+      expiresAt: opts.expiresAt,
+      deviceId: opts.deviceId,
+      status: 'active' as const,
+      createdAt: nowIso(),
+      rotatedFrom: opts.rotatedFrom
+    };
+    const parsed = CredentialSpecSchema.safeParse(candidate);
+    if (!parsed.success) {
+      throw new FluxGateError(
+        'request.invalid',
+        `invalid credential: ${parsed.error.issues.map((issue) => `${issue.path.join('.')} ${issue.message}`).join('; ')}`
+      );
+    }
+    if (parsed.data.environment !== this.env) {
+      throw new FluxGateError(
+        'auth.environment_denied',
+        `credential environment '${parsed.data.environment}' does not match gateway environment '${this.env}'`
+      );
+    }
+    assertCredentialNarrowing(app, parsed.data);
+    return parsed.data;
   }
 }
