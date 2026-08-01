@@ -26,7 +26,9 @@ Admin UI → Apps → Manifest JSON(或 `POST /admin/api/apps`):
 
 ## 2. 簽發 Gateway Credential
 
-Admin UI → Credentials → 簽發(或 `POST /admin/api/credentials {appId, name, expiresAt?, allowedTasks?, origins?, rateLimit?}`)。
+Admin UI → Credentials → 簽發(或 `POST /admin/api/credentials {appId, name, expiresAt?, allowedTasks?, allowedProfiles?, allowedTools?, origins?, scopes?, maxConcurrentRuns?, rateLimit?}`)。Credential 只能收窄 App Manifest；超出 App 的值會被拒絕。
+
+allowlist (`allowedTasks`／`allowedProfiles`／`allowedTools`) 的 `[]` 表示不額外限制；grant (`origins`／`scopes`) 的 `[]` 表示零授權。省略 grant 欄位會把 App 當下 grant 明確寫入新 Credential；若要建立 backend-only、無 Origin／Scope grant 的 Credential，請顯式傳入空陣列。
 
 完整金鑰 `fgk_…` **只顯示一次**,存到你 A 應用後端的秘密管理。要收回存取:Revoke(立即生效);要換鑰:Rotate(舊鑰立即撤銷)。
 

@@ -20,6 +20,18 @@
 
 Credential 只能**收窄** Manifest 的允許面,不能放寬。
 
+### 1.1 Effective permissions
+
+所有執行路徑使用同一份 `App ∩ Credential` 有效權限：
+
+- `allowedTasks`、`allowedProfiles`、`allowedTools` 是 allowlist；空陣列表示不額外限制。兩邊都有限制時取交集，交集為空就是全部拒絕。
+- `origins`、`scopes` 是 grant set；空陣列表示零授權，非空時仍只保留 App 與 Credential 都授予的值。
+- 簽發 Credential 時若省略 `origins`／`scopes`，Gateway 會把 App 當下的 grant 明確寫入 Credential；顯式傳入 `[]` 則建立零 grant Credential。
+- Credential environment 必須同時符合 App 與目前 Gateway；併發上限取較小值。在套用 request limiting 的受保護 API 路徑，App 每分鐘上限與 Credential 自訂 limiter 會同時執行，後者不能取代 App 上限。
+- Gateway tool 受 Task allowlist、App `allowedTools`、Credential `allowedTools` 與 effective scopes 約束；client tool 的 App 上限則是 `registeredTools`。
+
+遷移注意：舊版本曾把已儲存的空 `origins`／`scopes` 當成繼承 App。升級後這些 Credential 會 fail closed；請檢查需要的權限後，以明確 grant 重新簽發。Rotate 會保留原限制，不會自行補 grant。
+
 ## 2. Task Contract
 
 每個 AI 功能是一份版本化契約(`TaskContractSchema`),重點欄位:
@@ -79,7 +91,7 @@ Provider 原始輸出**永不**直接轉交 A;Adapter 先正規化為 ProviderEv
 - `capability` — 取第一個滿足 `requiredCapabilities` 的 profile
 - `user_selected` — 請求必須帶 `profileId`(限 `profiles[]` 內)
 
-隱含能力需求:`outputMode: json` ⇒ `structuredOutput`;有 `allowedTools` ⇒ `tools`;`stream_text` ⇒ `streaming`。`availabilityAware: true` 會先跳過離線 profile。**任何 Provider 切換都會發出 `provider.switched` 事件並記錄於結果 — 絕不無聲換模型。**但非冪等工具開始執行後禁止切換 Provider，以免 fallback 重放副作用。
+隱含能力需求:`outputMode: json` ⇒ `structuredOutput`;存在 effective exposed tools ⇒ `tools`;`stream_text` ⇒ `streaming`。`availabilityAware: true` 會先跳過離線 profile。**任何 Provider 切換都會發出 `provider.switched` 事件並記錄於結果 — 絕不無聲換模型。**但非冪等工具開始執行後禁止切換 Provider，以免 fallback 重放副作用。
 
 ## 7. Capability Negotiation
 

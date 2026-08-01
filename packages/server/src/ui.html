@@ -137,6 +137,7 @@ apps:{t:'Apps 與 Manifest',h:`<p>每個要接入的應用(A app)都需要一份
 <p><b>產生配對碼</b>:給裝置一次性兌換長效裝置憑證(10 分鐘內有效、只能用一次)。</p>`},
 credentials:{t:'Credentials',h:`<p>FluxGate 簽發的 <code>fgk_…</code> 是 <b>FluxGate 的存取憑證</b>,不是 OpenAI/Anthropic 的 Key,也無法拿去打官方 API。</p><ul>
 <li><b>簽發</b>:完整金鑰只顯示一次,資料庫只存雜湊。請立刻存到 App 後端的秘密管理。</li>
+<li><b>有效權限</b>:一律是 App ∩ Credential。allowlist 空陣列表示不額外限制；origins/scopes 空陣列表示零授權。此畫面的簡易簽發會明確沿用 App 當下 grants。</li>
 <li><b>Revoke</b>:立即失效,不可復原(App 立刻 401)。</li>
 <li><b>Rotate</b>:撤銷舊鑰 + 簽發新鑰(一鍵換鑰)。</li>
 <li><b>短效 token</b>:App 後端可用 <code>POST /v1/auth/token</code> 把 fgk 換成 15 分鐘的 <code>fgt_…</code> 給瀏覽器用;永久憑證絕不放前端。</li>

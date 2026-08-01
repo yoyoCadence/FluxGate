@@ -37,8 +37,7 @@ describe('credentials & tokens', () => {
 
   it('enforces environment separation', () => {
     const { gw } = setupWorld();
-    const issued = gw.auth.issueCredential('test-app', { name: 'prod-cred', environment: 'prod' });
-    expect(() => gw.auth.verifyCredentialToken(issued.token)).toThrowError(/env/);
+    expect(() => gw.auth.issueCredential('test-app', { name: 'prod-cred', environment: 'prod' })).toThrowError(/environment/);
   });
 
   it('exchanges short-lived tokens; expired tokens fail', () => {
@@ -61,6 +60,34 @@ describe('credentials & tokens', () => {
     gw.auth.checkOrigin(ctx, undefined); // non-browser ok
   });
 
+  it('treats explicit empty origins and scopes as no grant', () => {
+    const { gw } = setupWorld();
+    const issued = gw.auth.issueCredential('test-app', { name: 'blank grants', origins: [], scopes: [] });
+    const ctx = gw.auth.verifyCredentialToken(issued.token);
+    expect(() => gw.auth.checkOrigin(ctx, 'http://localhost:5173')).toThrowError(/origin/);
+    expect(gw.auth.hasScope(ctx, 'danger:use')).toBe(false);
+  });
+
+  it('rejects credentials that widen manifest permissions', () => {
+    const { gw } = setupWorld({
+      appPatch: {
+        allowedTasks: ['test.echo'],
+        allowedProfiles: ['mock-main'],
+        allowedTools: ['safe_tool'],
+        scopes: ['danger:use'],
+        origins: ['http://localhost:5173'],
+        quotas: { maxConcurrentRuns: 2, maxRequestsPerMinute: 1000 }
+      }
+    });
+
+    expect(() => gw.auth.issueCredential('test-app', { name: 'task widen', allowedTasks: ['other.task'] })).toThrowError(/allowedTasks/);
+    expect(() => gw.auth.issueCredential('test-app', { name: 'profile widen', allowedProfiles: ['flaky-main'] })).toThrowError(/allowedProfiles/);
+    expect(() => gw.auth.issueCredential('test-app', { name: 'tool widen', allowedTools: ['danger_tool'] })).toThrowError(/allowedTools/);
+    expect(() => gw.auth.issueCredential('test-app', { name: 'scope widen', scopes: ['admin'] })).toThrowError(/scopes/);
+    expect(() => gw.auth.issueCredential('test-app', { name: 'origin widen', origins: ['https://evil.example'] })).toThrowError(/origins/);
+    expect(() => gw.auth.issueCredential('test-app', { name: 'concurrency widen', maxConcurrentRuns: 3 })).toThrowError(/maxConcurrentRuns/);
+  });
+
   it('rate limits per credential', () => {
     const { gw } = setupWorld();
     const issued = gw.auth.issueCredential('test-app', { name: 'rl', rateLimit: { requests: 3, perSeconds: 60 } });
@@ -71,6 +98,32 @@ describe('credentials & tokens', () => {
     expect(() => gw.auth.checkRateLimit(ctx)).toThrowError(/rate limit/);
   });
 
+  it('always enforces the App rate limit in addition to a wider credential window', () => {
+    const { gw } = setupWorld({ appPatch: { quotas: { maxConcurrentRuns: 4, maxRequestsPerMinute: 2 } } });
+    const issued = gw.auth.issueCredential('test-app', {
+      name: 'wide custom limiter',
+      rateLimit: { requests: 100, perSeconds: 60 }
+    });
+    const ctx = gw.auth.verifyCredentialToken(issued.token);
+    gw.auth.checkRateLimit(ctx);
+    gw.auth.checkRateLimit(ctx);
+    expect(() => gw.auth.checkRateLimit(ctx)).toThrowError(/rate limit/);
+  });
+
+  it('shares the App rate-limit window across Credentials', () => {
+    const { gw } = setupWorld({ appPatch: { quotas: { maxConcurrentRuns: 4, maxRequestsPerMinute: 2 } } });
+    const first = gw.auth.verifyCredentialToken(
+      gw.auth.issueCredential('test-app', { name: 'first app limiter participant' }).token
+    );
+    const second = gw.auth.verifyCredentialToken(
+      gw.auth.issueCredential('test-app', { name: 'second app limiter participant' }).token
+    );
+
+    gw.auth.checkRateLimit(first);
+    gw.auth.checkRateLimit(second);
+    expect(() => gw.auth.checkRateLimit(first)).toThrowError(/app rate limit/);
+  });
+
   it('pairing: code redeems exactly once and yields a device credential', () => {
     const { gw } = setupWorld();
     const code = gw.auth.createPairingCode('test-app', {}, 60_000);
@@ -79,6 +132,30 @@ describe('credentials & tokens', () => {
     expect(issued.spec.deviceId).toBeTruthy();
     expect(issued.spec.expiresAt).toBeTruthy();
     expect(() => gw.auth.completePairing(code, 'again')).toThrowError(/invalid or expired/);
+  });
+
+  it('validates pairing restrictions both when creating and redeeming a code', () => {
+    const { gw } = setupWorld({ appPatch: { allowedTasks: ['test.echo', 'other.task'] } });
+    expect(() => gw.auth.createPairingCode('test-app', { allowedTasks: ['outside.task'] })).toThrowError(/allowedTasks/);
+
+    const code = gw.auth.createPairingCode('test-app', { allowedTasks: ['other.task'] });
+    const app = gw.stores.apps.get('test-app')!;
+    gw.stores.apps.upsert({ ...app, allowedTasks: ['test.echo'] });
+    expect(() => gw.auth.completePairing(code, 'stale-policy-device')).toThrowError(/allowedTasks/);
+    expect(gw.stores.devices.list()).toEqual([]);
+  });
+
+  it('leaves the old Credential active when rotation fails after the App is narrowed', () => {
+    const { gw } = setupWorld({ appPatch: { allowedTasks: ['test.echo', 'other.task'] } });
+    const issued = gw.auth.issueCredential('test-app', {
+      name: 'rotation policy',
+      allowedTasks: ['other.task']
+    });
+    const app = gw.stores.apps.get('test-app')!;
+    gw.stores.apps.upsert({ ...app, allowedTasks: ['test.echo'] });
+
+    expect(() => gw.auth.rotateCredential(issued.spec.credentialId)).toThrowError(/allowedTasks/);
+    expect(gw.auth.verifyCredentialToken(issued.token).credential.status).toBe('active');
   });
 });
 

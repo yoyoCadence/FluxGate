@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { RunEvent, ToolDefinition } from '@fluxgate/protocol';
+import type { ProviderEvent, ProviderRunContext, ProviderRunSpec, RunEvent, ToolDefinition } from '@fluxgate/protocol';
 import { MockProvider } from '../../providers/src/mock.js';
+import { resolveEffectivePermissions } from '../src/index.js';
 import {
   baseTask,
   setupWorld,
@@ -11,6 +12,15 @@ import {
   safeTool,
   ToolThenProviderError
 } from './helpers.js';
+
+class CapturingMockProvider extends MockProvider {
+  readonly exposedToolNames: string[][] = [];
+
+  override async *execute(spec: ProviderRunSpec, ctx: ProviderRunContext): AsyncIterable<ProviderEvent> {
+    this.exposedToolNames.push(spec.tools.map((tool) => tool.name));
+    yield* super.execute(spec, ctx);
+  }
+}
 
 describe('run engine — text & streaming', () => {
   it('completes a text run with ordered, gapless events', async () => {
@@ -105,6 +115,138 @@ describe('run engine — tools, permissions, approvals', () => {
     expect(types).toContain('tool.started');
     expect(types).toContain('tool.completed');
     expect(gw.stores.audit.list().some((a) => a.action === 'tool.executed' && a.subject === 'safe_tool')).toBe(true);
+  });
+
+  it('does not expose or execute a gateway tool outside the App allowlist', async () => {
+    const adapter = new CapturingMockProvider();
+    const gw = makeGateway({ adapters: [adapter] });
+    const task = baseTask({
+      taskId: 'test.app-tool-limit',
+      allowedTools: ['safe_tool', 'danger_tool'],
+      approval: { mode: 'never', timeoutMs: 2_000 }
+    });
+    const { ctx } = setupWorld({
+      gw,
+      task,
+      appPatch: { allowedTools: ['safe_tool'] }
+    });
+    const { run } = await gw.engine.createRun(ctx, {
+      taskId: task.taskId,
+      input: { message: 'MOCK:TOOL:danger_tool:{}' }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(adapter.exposedToolNames[0]).toEqual(['safe_tool']);
+    expect(String(done.output)).toContain('danger_tool=denied');
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not expose or execute a tool whose scope was removed by the Credential', async () => {
+    const adapter = new CapturingMockProvider();
+    const gw = makeGateway({ adapters: [adapter] });
+    const task = baseTask({
+      taskId: 'test.credential-scope-limit',
+      allowedTools: ['danger_tool'],
+      approval: { mode: 'never', timeoutMs: 2_000 }
+    });
+    setupWorld({
+      gw,
+      task,
+      appPatch: { scopes: ['danger:use', 'other:use'] }
+    });
+    const issued = gw.auth.issueCredential('test-app', {
+      name: 'scope narrowed',
+      scopes: ['other:use']
+    });
+    const restrictedCtx = gw.auth.verifyCredentialToken(issued.token);
+    const { run } = await gw.engine.createRun(restrictedCtx, {
+      taskId: task.taskId,
+      input: { message: 'MOCK:TOOL:danger_tool:{}' }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(adapter.exposedToolNames[0]).toEqual([]);
+    expect(String(done.output)).toContain('danger_tool=denied');
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not reinterpret a scope-denied client tool as a same-named gateway tool', async () => {
+    const adapter = new CapturingMockProvider();
+    const gw = makeGateway({ adapters: [adapter] });
+    const clientShadow: ToolDefinition = {
+      ...safeTool,
+      execution: { location: 'app_client' },
+      requiredScopes: ['client:use']
+    };
+    const task = baseTask({
+      taskId: 'test.client-tool-shadow',
+      allowedTools: ['safe_tool'],
+      approval: { mode: 'never', timeoutMs: 2_000 }
+    });
+    setupWorld({
+      gw,
+      task,
+      appPatch: {
+        registeredTools: [clientShadow],
+        scopes: ['client:use', 'other:use']
+      }
+    });
+    const issued = gw.auth.issueCredential('test-app', {
+      name: 'client scope removed',
+      scopes: ['other:use']
+    });
+    const restrictedCtx = gw.auth.verifyCredentialToken(issued.token);
+    const { run } = await gw.engine.createRun(restrictedCtx, {
+      taskId: task.taskId,
+      input: { message: 'MOCK:TOOL:safe_tool:{}' }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(adapter.exposedToolNames[0]).toEqual([]);
+    expect(String(done.output)).toContain('safe_tool=denied');
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
+  });
+
+  it('does not fall back to an older, less-restricted version of a gateway tool', async () => {
+    const adapter = new CapturingMockProvider();
+    const gw = makeGateway({ adapters: [adapter] });
+    const task = baseTask({
+      taskId: 'test.gateway-tool-version-policy',
+      allowedTools: ['safe_tool'],
+      approval: { mode: 'never', timeoutMs: 2_000 }
+    });
+    setupWorld({
+      gw,
+      task,
+      appPatch: { scopes: ['latest:use', 'other:use'] }
+    });
+    gw.stores.tools.upsert({
+      ...safeTool,
+      version: '2.0.0',
+      requiredScopes: ['latest:use']
+    });
+    const issued = gw.auth.issueCredential('test-app', {
+      name: 'latest tool scope removed',
+      scopes: ['other:use']
+    });
+    const restrictedCtx = gw.auth.verifyCredentialToken(issued.token);
+    const { run } = await gw.engine.createRun(restrictedCtx, {
+      taskId: task.taskId,
+      input: { message: 'MOCK:TOOL:safe_tool:{}' }
+    });
+    const done = await waitTerminal(gw, run.runId);
+
+    expect(adapter.exposedToolNames[0]).toEqual([]);
+    expect(String(done.output)).toContain('safe_tool=denied');
+    const types = gw.bus.replay(run.runId).map((event) => event.type);
+    expect(types).not.toContain('tool.requested');
+    expect(types).not.toContain('tool.started');
   });
 
   it('denies tools not allowed by the task', async () => {
@@ -644,6 +786,33 @@ describe('run engine — lifecycle controls', () => {
     });
     const { gw, ctx } = setupWorld({ task });
     const { run } = await gw.engine.createRun(ctx, { taskId: 'test.offline', input: { message: 'hi' } });
+    const done = await waitTerminal(gw, run.runId);
+    expect(done.status).toBe('failed');
+    expect(done.error!.code).toBe('routing.no_candidate');
+  });
+
+  it('preserves a disjoint App/Credential profile intersection as deny-all', async () => {
+    const task = baseTask({
+      taskId: 'test.profile-intersection',
+      routing: {
+        mode: 'preferred',
+        profiles: ['mock-main', 'flaky-main'],
+        requiredCapabilities: [],
+        allowFallback: true,
+        availabilityAware: true
+      }
+    });
+    const { gw, ctx } = setupWorld({ task, appPatch: { allowedProfiles: ['mock-main'] } });
+    const legacyCredential = { ...ctx.credential, allowedProfiles: ['flaky-main'] };
+    const legacyCtx = {
+      ...ctx,
+      credential: legacyCredential,
+      permissions: resolveEffectivePermissions(ctx.app, legacyCredential)
+    };
+    const { run } = await gw.engine.createRun(legacyCtx, {
+      taskId: task.taskId,
+      input: { message: 'must not route' }
+    });
     const done = await waitTerminal(gw, run.runId);
     expect(done.status).toBe('failed');
     expect(done.error!.code).toBe('routing.no_candidate');

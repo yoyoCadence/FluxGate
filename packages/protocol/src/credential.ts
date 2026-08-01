@@ -17,10 +17,11 @@ export const CredentialSpecSchema = z.object({
   appId: z.string(),
   name: z.string(),
   kind: CredentialKindSchema.default('app_backend'),
-  /** Narrowing filters. Empty array = inherit the app manifest's allowance. */
+  /** Narrowing allowlists. Empty array = no additional restriction. */
   allowedTasks: z.array(z.string()).default([]),
   allowedTools: z.array(z.string()).default([]),
   allowedProfiles: z.array(z.string()).default([]),
+  /** Grant sets. Empty array = no grant; effective grants are App ∩ Credential. */
   origins: z.array(z.string()).default([]),
   scopes: z.array(z.string()).default([]),
   workspace: z.string().optional(),

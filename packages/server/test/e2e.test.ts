@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startTestServer } from '../src/testkit.js';
 import { FluxGateClient, FluxGateApiError } from '../../sdk/src/index.js';
 import type { RunEvent } from '@fluxgate/protocol';
+import { WebSocket } from 'ws';
 
 let server: Awaited<ReturnType<typeof startTestServer>>;
 let credential: string;
@@ -43,7 +44,7 @@ beforeAll(async () => {
         audit: { logInput: true, logOutput: false }
       }
     ],
-    scopes: ['notes:write'],
+    scopes: ['notes:write', 'approvals:resolve'],
     quotas: { maxConcurrentRuns: 4, maxRequestsPerMinute: 600 },
     pairing: { allowDevicePairing: true, deviceCredentialTtlDays: 30 },
     environments: ['test']
@@ -171,6 +172,114 @@ describe('end-to-end sample A app (Direct Local Mode)', () => {
     expect(mock.capabilities.text).toBe(true);
     expect(mock.capabilities.structuredOutput).toBe('emulated');
   });
+
+  it('uses the effective task/profile filters for discovery and routing', async () => {
+    const issued = await adminApi<{ token: string }>('/credentials', 'POST', {
+      appId: 'sample-a',
+      name: 'discovery narrowed',
+      allowedTasks: ['chat.basic'],
+      allowedProfiles: ['mock-default']
+    });
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential: issued.token });
+
+    const { tasks } = await client.listTasks();
+    expect(tasks.map((task) => task.taskId)).toEqual(['chat.basic']);
+    const { profiles } = await client.listProfiles();
+    expect(profiles.map((profile) => profile.profileId)).toEqual(['mock-default']);
+    await expect(
+      client.createRun({ taskId: 'demo.summarize', input: { text: 'not allowed' } })
+    ).rejects.toMatchObject({ code: 'auth.scope_denied' });
+  });
+
+  it('does not recover a removed approval scope over HTTP', async () => {
+    const issued = await adminApi<{ token: string }>('/credentials', 'POST', {
+      appId: 'sample-a',
+      name: 'no approval scope',
+      scopes: ['notes:write']
+    });
+    const approvalId = 'apr_http_effective_permissions';
+    server.gw.stores.approvals.insert({
+      approvalId,
+      runId: 'run_http_effective_permissions',
+      appId: 'sample-a',
+      kind: 'run_start',
+      reason: 'effective permissions regression',
+      subject: {},
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+
+    const response = await fetch(`${server.baseUrl}/v1/approvals/${approvalId}/resolve`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${issued.token}`
+      },
+      body: JSON.stringify({ decision: 'approved' })
+    });
+    expect(response.status).toBe(403);
+    expect((await response.json() as any).error.code).toBe('auth.scope_denied');
+    expect(server.gw.stores.approvals.get(approvalId)?.status).toBe('pending');
+  });
+
+  it('uses the same effective approval scopes over WebSocket', async () => {
+    const issued = await adminApi<{ token: string }>('/credentials', 'POST', {
+      appId: 'sample-a',
+      name: 'no ws approval scope',
+      scopes: ['notes:write']
+    });
+    const approvalId = 'apr_ws_effective_permissions';
+    server.gw.stores.approvals.insert({
+      approvalId,
+      runId: 'run_ws_effective_permissions',
+      appId: 'sample-a',
+      kind: 'run_start',
+      reason: 'effective permissions regression',
+      subject: {},
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+
+    const ws = new WebSocket(`${server.baseUrl.replace('http:', 'ws:')}/v1/ws?token=${encodeURIComponent(issued.token)}`);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      const denied = waitForWsMessage(ws, (message) =>
+        message.op === 'error' && (message.error as { code?: string } | undefined)?.code === 'auth.scope_denied'
+      );
+      ws.send(JSON.stringify({ op: 'approval', approvalId, decision: 'approved' }));
+      expect(await denied).toMatchObject({ op: 'error', error: { code: 'auth.scope_denied' } });
+      expect(server.gw.stores.approvals.get(approvalId)?.status).toBe('pending');
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('enforces the App rate limit even when the Credential limiter is wider', async () => {
+    await adminApi('/apps', 'POST', {
+      appId: 'rate-limit-app',
+      name: 'Rate Limit App',
+      quotas: { maxConcurrentRuns: 1, maxRequestsPerMinute: 2 },
+      environments: ['test']
+    });
+    const issued = await adminApi<{ token: string }>('/credentials', 'POST', {
+      appId: 'rate-limit-app',
+      name: 'wide limiter',
+      rateLimit: { requests: 100, perSeconds: 60 }
+    });
+    const request = () => fetch(`${server.baseUrl}/v1/tasks`, {
+      headers: { authorization: `Bearer ${issued.token}` }
+    });
+    expect((await request()).status).toBe(200);
+    expect((await request()).status).toBe(200);
+    const limited = await request();
+    expect(limited.status).toBe(429);
+    expect((await limited.json() as any).error.code).toBe('auth.rate_limited');
+  });
 });
 
 describe('admin API guard', () => {
@@ -254,3 +363,33 @@ describe('OpenAI-compatible facade (partial)', () => {
     expect(text.trim().endsWith('data: [DONE]')).toBe(true);
   }, 15_000);
 });
+
+function waitForWsMessage(
+  ws: WebSocket,
+  predicate: (message: Record<string, unknown>) => boolean,
+  timeoutMs = 2_000
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('timed out waiting for WebSocket message'));
+    }, timeoutMs);
+    const onMessage = (data: WebSocket.RawData) => {
+      const message = JSON.parse(String(data)) as Record<string, unknown>;
+      if (!predicate(message)) return;
+      cleanup();
+      resolve(message);
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      ws.off('message', onMessage);
+      ws.off('error', onError);
+    };
+    ws.on('message', onMessage);
+    ws.on('error', onError);
+  });
+}

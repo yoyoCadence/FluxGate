@@ -44,7 +44,7 @@ export function registerPublicApi(router: Router, gw: Gateway): void {
     const a = auth(ctx);
     const tasks = gw.stores.tasks
       .list()
-      .filter((t) => (a.app.allowedTasks.length === 0 || a.app.allowedTasks.includes(t.taskId)) && t.environments.includes(a.credential.environment));
+      .filter((task) => gw.auth.allowsTask(a, task.taskId) && task.environments.includes(a.credential.environment));
     return { tasks: tasks.map(({ taskId, version, title, description, inputSchema, outputMode, outputSchema, allowedTools, routing }) => ({ taskId, version, title, description, inputSchema, outputMode, outputSchema, allowedTools, routing })) };
   });
 
@@ -157,8 +157,7 @@ export function registerPublicApi(router: Router, gw: Gateway): void {
 
   router.post('/v1/approvals/:id/resolve', (ctx) => {
     const a = auth(ctx);
-    const scopes = new Set([...a.app.scopes, ...a.credential.scopes]);
-    if (!scopes.has('approvals:resolve')) {
+    if (!gw.auth.hasScope(a, 'approvals:resolve')) {
       throw new FluxGateError('auth.scope_denied', "scope 'approvals:resolve' required");
     }
     const approval = gw.stores.approvals.get(ctx.params.id!);

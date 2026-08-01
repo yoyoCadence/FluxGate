@@ -36,13 +36,17 @@
 
 ## Next
 
-### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions
-
-Credential 必須只能收窄 Manifest。目前 origins/profile filters 會被 credential 覆蓋，scopes 以聯集計算，tool pipeline 漏掉 App tool 上限，task discovery 漏 credential filter，App environment 與 rate-limit 上界亦不完整。建立共用 effective-permissions API，讓簽發、HTTP、WS、discovery、routing、approval 與 tool pipeline 共用；空陣列語意需分別處理 allowlist（不限）與 scopes/origins（無授權）。
-
 ### FG-004 — P0 — Relay 對未認證 frame fail closed
 
 公開 `/connector` 與本機 connector 對 `JSON.parse` 後的任意值直接存取 `frame.t`／token；`null`、錯型 token 或特殊 gatewayId 可在未認證階段拋出未捕捉例外並終止 Relay。加入 runtime schema、frame/queue 大小上限、own-key token lookup、protocol-version 驗證及 callback 邊界 catch；用 malformed/fuzz frame 與 aborted upload 測試。
+
+### FG-022 — P1 — 定義並強制 Run 資源的 Credential ownership
+
+`submitToolResult()` 與部分 run/session/approval 操作只檢查 App，導致同一 App 的另一張 Credential 可能替非自身建立的 Run 回傳工具結果或操作資源。先定義「原 Credential 專屬」與可委派能力的邊界，再讓 HTTP／WS 共用 ownership guard；加入同 App 跨 Credential 的 tool result、cancel、events、session 與 approval 反例測試。
+
+### FG-023 — P1 — 補齊所有入口的 App／Credential request limiting
+
+目前 native `/v1` auth helper 與 facade chat 會檢查 request limit，但 `/v1/auth/token`、WS handshake/frame 與 facade models 未涵蓋。定義 HTTP request、長連線建立與 frame 的計量邊界，讓 App 級共用窗口與 Credential 額外 limiter 一致套用且不重複計數；加入跨 Credential、token exchange、WS 與 facade 反例測試（facade discovery filter 仍由 FG-012 處理）。
 
 ### FG-021 — P1 — 持久化非冪等工具邊界以收緊 crash recovery
 
@@ -66,7 +70,7 @@ Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 
 
 ### FG-009 — P1 — 收緊 Admin／既有 WebSocket 授權邊界
 
-`/admin/ws` 未套 `adminAllowRemote`／loopback guard 且 token 非 constant-time 比較；Relay 轉送會被 gateway 視為 loopback。既有 App WS 也不會在 credential revoke/disable 或 token expiry 後重新驗證。共用 admin guard、Relay 阻擋 `/admin*`、辨識可信 proxy/relay，並對長連線做有效期與撤銷重驗。
+`/admin/ws` 未套 `adminAllowRemote`／loopback guard 且 token 非 constant-time 比較；Relay 轉送會被 gateway 視為 loopback。既有 App WS 也不會在 credential revoke/disable、token expiry 或 Manifest/Credential 收窄後重新驗證。共用 admin guard、Relay 阻擋 `/admin*`、辨識可信 proxy/relay，並對長連線做有效期、撤銷與 effective-permissions 重驗。
 
 ### FG-010 — P1 — 隔離並校正 CLI subscription providers
 
@@ -102,7 +106,7 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 
 ### FG-018 — P2 — 收緊 Task／Tool contract 與版本解析
 
-json/composite task 可缺 output schema、protocolVersion 接受任意值、catalog upsert 未 compile JSON Schema，且不存在的舊 minor 版本可能錯選最新跨-major Task；Tool 也只按 name 取最新版。加入 schema refinements、upsert validation，以及 Task/Tool major pinning／compatible version resolution。
+json/composite task 可缺 output schema、protocolVersion 接受任意值、catalog upsert 未 compile JSON Schema，且不存在的舊 minor 版本可能錯選最新跨-major Task；Tool 也只按 name 取最新版，App `registeredTools` 亦可出現同名多版本而讓 exposure/pipeline 選到不同定義。加入 schema refinements、拒絕或正規化同名 App tool、upsert validation，以及 Task/Tool major pinning／compatible version resolution。
 
 ### FG-019 — P2 — 修正 run quota、usage 與 session accounting
 
@@ -117,6 +121,15 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - 無。
 
 ## Done
+
+### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
+
+- 建立單一 `resolveEffectivePermissions()`：allowlist 空陣列代表不額外限制，`scopes`／`origins` 空陣列代表零授權；空交集保留 deny-all，不會誤判為 unrestricted。
+- Credential 簽發、Rotate、配對建立／兌換共用 narrowing validation，並強制 App/Gateway environment、grant subset 與 concurrency 上限；舊資料與 Manifest 收窄會在每次認證時重新取交集。
+- HTTP/WS、task/profile discovery、routing、approval、provider tool exposure 與 Tool Pipeline 全部改讀有效權限；App rate window 與 Credential limiter 同時執行，且 App window 跨 Credential 共用。
+- Tool Pipeline 固定使用 App 註冊來源與 gateway 最新版本，阻止同名 client/gateway 或舊版弱 policy 被強制呼叫降級繞過。
+- 更新 protocol、安全模型、整合指南、Admin UI 說明與 changelog；長連線重驗、完整入口 rate limiting、跨 Credential Run ownership 與 App tool 多版本正規化分別列入 FG-009、FG-023、FG-022、FG-018，未擴張本分支。
+- 驗證：targeted core/server 87/87、full suite 103/103、`npm run typecheck` 與 `git diff --check` 通過。
 
 ### FG-002 — P0 — 非冪等工具執行後禁止 run-level 自動重試／fallback（2026-07-31）
 
