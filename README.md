@@ -6,6 +6,18 @@ FluxGate 是自架的個人 AI Gateway:用**單一版本化協議**(`fluxgate/1.
 
 FluxGate 簽發的金鑰(`fgk_…`)只是 FluxGate 的存取憑證,**不是**任何供應商的 API Key;FluxGate **絕不**讀取、複製或轉送供應商的 OAuth Token — 訂閱登入完全由官方 CLI 自行管理。
 
+## 畫面
+
+> 實機截圖，`npm run dev` 後開啟 Admin UI 拍攝（`http://127.0.0.1:8787/admin`）。
+> 畫面中不含任何憑證。
+
+![Admin UI](docs/screenshots/admin.png)
+
+Admin UI 總覽：Runs / Approvals / Apps / Credentials / Task Contracts 的即時計數，
+以及每個 Connection Profile 的實際可用狀態——
+截圖中只有 `mock-default` 可用，官方 API profile 明確標示「API key env var is empty」，
+訂閱型 Provider（Claude Code / Codex）則因 feature flag 預設關閉而顯示未啟用。
+
 ## 快速開始
 
 需求:Node.js ≥ 24。
