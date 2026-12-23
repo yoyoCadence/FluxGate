@@ -358,7 +358,11 @@ export function registerAdminApi(router: Router, deps: AdminDeps): void {
 /** Internal AuthContext for the admin test console (no credential secret involved). */
 export function consoleAuthContext(gw: Gateway): AuthContext {
   const app = gw.stores.apps.get('fluxgate-console');
-  if (!app) throw new FluxGateError('app.not_found', 'console app missing (seed did not run)');
+  if (!app) {
+    throw new FluxGateError('app.not_found', gw.stores.apps.exists('fluxgate-console')
+      ? 'console app is disabled; enable fluxgate-console to use the test console'
+      : 'console app missing (seed did not run)');
+  }
   const credential: AuthContext['credential'] = {
     credentialId: 'console',
     appId: app.appId,
