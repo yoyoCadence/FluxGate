@@ -134,8 +134,9 @@ export function spawnJsonl(opts: {
       if (opts.signal.aborted) return;
       // output before a timeout kill is partial: never let it end like a normal run
       if (timedOut) throw new CliTimeoutError(opts.cmd, opts.timeoutMs);
-      if (code !== 0 && !sawAny) {
-        throw new Error(`CLI exited with code ${code}: ${stderrChunks.join('').trim().slice(0, 500) || 'no output'}`);
+      // a crash after some output is still a crash: the lines so far are not a whole answer
+      if (code !== 0) {
+        throw new Error(`CLI exited with code ${code}${sawAny ? ' after partial output' : ''}: ${stderrChunks.join('').trim().slice(0, 500) || 'no output'}`);
       }
     } finally {
       clearTimeout(timer);
