@@ -377,12 +377,8 @@ export class RunEngine {
       };
 
       const { text, calls, stopReason, usage, sessionId: provSession, modelUsed } = await this.consumeProvider(run, adapter, spec, signal);
-      if (usage) {
-        usageTotal.inputTokens += usage.inputTokens;
-        usageTotal.outputTokens += usage.outputTokens;
-        if (usage.costUsd) usageTotal.costUsd = (usageTotal.costUsd ?? 0) + usage.costUsd;
-        this.bus.emit(run.runId, 'usage.updated', { usage: usageTotal });
-      }
+      addUsage(usageTotal, usage);
+      if (usage) this.bus.emit(run.runId, 'usage.updated', { usage: usageTotal });
       if (provSession) providerSessionId = provSession;
       if (modelUsed) model = modelUsed;
 
@@ -465,10 +461,7 @@ export class RunEngine {
           toolRounds: []
         };
         const rep = await this.consumeProvider(run, adapter, repairSpec, signal);
-        if (rep.usage) {
-          usageTotal.inputTokens += rep.usage.inputTokens;
-          usageTotal.outputTokens += rep.usage.outputTokens;
-        }
+        addUsage(usageTotal, rep.usage);
         finalText = rep.text;
         parsedJson = tryParseJson(finalText);
         check = parsedJson.ok ? validateJson(schema, parsedJson.value) : { ok: false, errors: [parsedJson.error!] };
@@ -761,6 +754,23 @@ function suppressAutomaticRetry(
 
 function hashStable(v: unknown): string {
   return createHash('sha256').update(stableStringify(v)).digest('hex');
+}
+
+/**
+ * Adds one provider round to the run total. Cached tokens and cost are summed too, and the total only stays
+ * `providerReported` while every round came with a provider-reported usage: a round without usage, or with an
+ * estimate, makes the whole total an estimate.
+ */
+export function addUsage(total: Usage, round: Usage | undefined): void {
+  if (!round) {
+    total.providerReported = false;
+    return;
+  }
+  total.inputTokens += round.inputTokens;
+  total.outputTokens += round.outputTokens;
+  if (round.cachedInputTokens !== undefined) total.cachedInputTokens = (total.cachedInputTokens ?? 0) + round.cachedInputTokens;
+  if (round.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + round.costUsd;
+  if (round.providerReported === false) total.providerReported = false;
 }
 
 function stableStringify(v: unknown): string {
