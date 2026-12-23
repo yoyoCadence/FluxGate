@@ -104,10 +104,6 @@ json/composite task 可缺 output schema、protocolVersion 接受任意值、cat
 
 `maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；~~usage aggregation 固定 `providerReported:true` 且漏 cached tokens~~（2026-12-23 已修：`addUsage()`）；native session resume 只比 providerId，可能跨 profile/model 沿用。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
 
-### FG-020 — P2 — SDK 保留完整錯誤契約
-
-HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 處理 `run.failed` event 時只保留 code/message/retryable，遺失 details、providerId 與 runId；同一錯誤經 REST 與 WS 會得到不同資訊。統一 SDK 的錯誤正規化與型別，為 HTTP、run event、subscription error 加一致性測試。
-
 ## Blocked
 
 - 無。
@@ -119,6 +115,11 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - `stores.events.appendNext()` 在同一個 transaction 內配號（`runs.last_seq`）、建構並 INSERT event；任何一步失敗都會 ROLLBACK，不留下永久 seq gap。
 - `RunEventBus.emit()` 在配號前以 `EventPayloads[type]` 驗證 payload；不符合文件形狀直接拋錯且不占 seq。存進資料庫的 payload 維持原樣（不剝除額外欄位）。
 - 回歸測試：`packages/core/test/eventSeq.test.ts`（非法 payload 不占 seq、以佔用下一個 seq 的故障注入驗證 INSERT 失敗後 rollback、額外欄位保留；修正前 2 項失敗）。
+### FG-020 — P2 — SDK 保留完整錯誤契約（2026-12-23）
+
+- `FluxGateApiError` 新增 `providerId`、`runId` 與 `fromShape()`；HTTP 錯誤、`run.failed` event、WS subscription error 全部經同一個正規化，保留 code、message、retryable、details、providerId、runId。建構子新增的參數為選填，既有呼叫不受影響。
+- 取消（`run.cancelled`、client abort）也帶上 `runId`。
+- 回歸測試：e2e 比對同一個失敗經 WS 與 REST 的欄位，以及 subscription／HTTP 錯誤（修正前失敗）。
 ### FG-008 — P1 — 超過 1000 events 的 gapless replay（2026-12-23）
 
 - `RunEventBus.subscribe()` 依 `REPLAY_PAGE`（1000）分頁讀完整段 backlog 才接即時事件；WS 訂閱長 run 不再跳號。

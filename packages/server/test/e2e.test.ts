@@ -125,6 +125,31 @@ describe('end-to-end sample A app (Direct Local Mode)', () => {
     expect(again.output).toBe('echo: replay');
   }, 15_000);
 
+  it('keeps the full error contract in the SDK on every path (run.failed, subscription, HTTP)', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+
+    // run.failed event over WS
+    const err = await client.run({ taskId: 'chat.basic', input: { message: 'MOCK:ERROR:provider.quota_exhausted:false' } }).catch((e) => e);
+    expect(err).toBeInstanceOf(FluxGateApiError);
+    expect(err.code).toBe('provider.quota_exhausted');
+    expect(err.providerId).toBe('mock');
+    expect(err.runId).toMatch(/^run_/);
+    // ...and the same failure read back over REST carries the same fields
+    const { run } = await client.getRun(err.runId);
+    expect(run.error).toMatchObject({ code: err.code, message: err.message, retryable: err.retryable, providerId: err.providerId });
+
+    // subscription error
+    const sub = await client.followRun('run_does_not_exist').catch((e) => e);
+    expect(sub).toBeInstanceOf(FluxGateApiError);
+    expect(sub.code).toBe('run.not_found');
+    expect(sub.runId).toBe('run_does_not_exist');
+
+    // HTTP error keeps status and details
+    const http = await client.getRun('run_does_not_exist').catch((e) => e);
+    expect(http).toBeInstanceOf(FluxGateApiError);
+    expect(http.code).toBe('run.not_found');
+    expect(http.status).toBe(404);
+  }, 15_000);
   it('replays more than one page of events without gaps (REST, SDK and live subscribe)', async () => {
     const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
     const result = await client.run({ taskId: 'chat.basic', input: { message: 'long' } });
