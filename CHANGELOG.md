@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- `fluxgate.config.json` 的環境區段改為逐鍵合併到 `common` 上，`prod.facade.enabled` 不再讓 `common.facade.taskId` 消失。啟動時檢查設定的型別與範圍（port、併發、佇列、布林值、字串欄位），寫錯時以清楚訊息拒絕啟動，例如 `"adminAllowRemote": "false"` 這種字串過去會被當成 true（FG-013 的一部分）。
 - 佇列中的 run 在名額空出時會重查所屬 App 的併發上限：App 上限 1 時不再一次啟動多個同 App runs；忙碌 App 的 run 留在佇列，其他 App 的 run 可先使用空位（FG-007）。
 - Codex 與 Claude Code CLI 的串流若沒有送出終止事件（Codex `turn.completed`、Claude Code `result`）就結束，或 CLI 以非零結束碼退出，run 會失敗（`provider.error`），不再把已輸出的部分文字當成完整回覆（FG-010 的一部分）。
 - Run 的 usage 總計會加總 cached input tokens 與修復輪的成本；任一輪沒有 provider 回報的 usage 或只是估算時，總計標為 `providerReported: false`（FG-019 的一部分）。
