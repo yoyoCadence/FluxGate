@@ -12,7 +12,7 @@ export type ApprovalDecision = 'approved' | 'denied' | 'timeout';
  * recovery fails the owning run instead.
  */
 export class ApprovalManager {
-  private waiters = new Map<string, { resolve: (d: ApprovalDecision) => void; timer: NodeJS.Timeout }>();
+  private waiters = new Map<string, { resolve: (d: ApprovalDecision) => void; reject: (e: unknown) => void; timer: NodeJS.Timeout }>();
 
   constructor(private stores: Stores, private bus: RunEventBus) {}
 
@@ -23,7 +23,10 @@ export class ApprovalManager {
     reason: string;
     subject: Record<string, unknown>;
     timeoutMs: number;
+    /** The owning run's signal: cancellation or the run deadline ends the wait at once. */
+    signal?: AbortSignal;
   }): Promise<ApprovalDecision> {
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new FluxGateError('run.cancelled', 'run aborted');
     const approvalId = newId('apr');
     const record: ApprovalRecord = {
       approvalId,
@@ -39,13 +42,25 @@ export class ApprovalManager {
     this.stores.approvals.insert(record);
     // Register the waiter BEFORE emitting: a subscriber may resolve the
     // approval synchronously from the approval.required event.
-    const promise = new Promise<ApprovalDecision>((resolve) => {
+    const promise = new Promise<ApprovalDecision>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.finish(approvalId, 'timeout', 'system:timeout');
       }, opts.timeoutMs);
       timer.unref?.();
-      this.waiters.set(approvalId, { resolve, timer });
+      this.waiters.set(approvalId, { resolve, reject, timer });
     });
+    if (opts.signal) {
+      const signal = opts.signal;
+      const onAbort = () => {
+        // close the record so it no longer shows as pending, and end the run's wait with the run's own reason
+        this.finish(approvalId, 'timeout', 'system:run-ended', 'run ended before a decision', signal.reason ?? new FluxGateError('run.cancelled', 'run aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      void promise.then(
+        () => signal.removeEventListener('abort', onAbort),
+        () => signal.removeEventListener('abort', onAbort)
+      );
+    }
     this.bus.emit(opts.runId, 'approval.required', {
       approvalId,
       reason: opts.reason,
@@ -64,7 +79,13 @@ export class ApprovalManager {
     return this.finish(approvalId, decision, resolvedBy, note)!;
   }
 
-  private finish(approvalId: string, decision: ApprovalDecision, resolvedBy: string, note?: string): ApprovalRecord | null {
+  private finish(
+    approvalId: string,
+    decision: ApprovalDecision,
+    resolvedBy: string,
+    note?: string,
+    abortError?: unknown
+  ): ApprovalRecord | null {
     const record = this.stores.approvals.get(approvalId);
     if (!record || record.status !== 'pending') return record;
     const updated: ApprovalRecord = {
@@ -85,9 +106,23 @@ export class ApprovalManager {
     if (waiter) {
       clearTimeout(waiter.timer);
       this.waiters.delete(approvalId);
-      waiter.resolve(decision);
+      if (abortError !== undefined) waiter.reject(abortError);
+      else waiter.resolve(decision);
     }
     return updated;
+  }
+
+  /**
+   * After a restart no run is waiting on a pending approval any more (waiters live in memory). Close them so the
+   * queue doesn't show requests that nobody can act on. Returns how many were closed.
+   */
+  closeOrphans(): number {
+    const pending = this.stores.approvals.list('pending');
+    for (const record of pending) {
+      this.stores.approvals.update({ ...record, status: 'timeout', resolvedAt: nowIso(), resolvedBy: 'system:recovery', note: 'gateway restarted' });
+      this.stores.audit.append('system:recovery', 'approval.timeout', record.approvalId, { runId: record.runId });
+    }
+    return pending.length;
   }
 
   listPending(): ApprovalRecord[] {

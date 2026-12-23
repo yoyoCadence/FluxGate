@@ -6,6 +6,10 @@
 
 ### Fixed
 
+- 等待人工審批的 run 被取消或到達 deadline 時立即結束，不再等滿審批時限；等待期間 run 狀態為 `awaiting_approval`；重啟後的孤兒審批會被關閉（FG-015）。
+
+### Fixed
+
 - Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - Event seq 配號與寫入改在同一個 transaction，寫入失敗不再留下永久 seq gap；payload 依 `EventPayloads` 驗證，不合形狀的事件在配號前被拒（FG-017）。
 

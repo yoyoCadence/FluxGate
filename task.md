@@ -80,10 +80,6 @@ Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀�
 
 目前 85 個修正後測試主要由 Mock 驅動，OpenAI、Anthropic、Codex、Claude Code 沒有 adapter 專屬測試。以錄製／手寫 fixture 驗證 streaming、tools、usage、session、abort、incomplete、quota/rate-limit 與 malformed native events，不消耗真實額度。
 
-### FG-015 — P1 — Approval 必須遵守 run cancellation／deadline
-
-Approval waiter 未接 `AbortSignal`，run timeout 可被較長的 approval timeout 拖延；run 也未進入宣告的 `awaiting_approval` 狀態。讓 cancellation/deadline 立即解除 waiter、更新 approval 與 run 狀態，並在 crash recovery 收斂 orphan approvals。
-
 ### FG-016 — P1 — 強化 Context Protocol 的 schema、ref 與總量邊界
 
 Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
@@ -117,6 +113,13 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - 無。
 
 ## Done
+
+### FG-015 — P1 — Approval 遵守 run cancellation／deadline（2026-12-23）
+
+- `ApprovalManager.request()` 接收 run 的 `AbortSignal`：取消或 run deadline 到時立即結束等待，審批記錄以 `timeout`（`system:run-ended`）關閉，run 以自己的原因（`run.cancelled`／`run.timeout`）結束，不再被較長的 approval timeout 拖住。
+- 工具呼叫等待審批時 run 進入 `awaiting_approval`，結束後回到 `running`；已結束的 run 不會被改回。
+- `recoverInterrupted()` 先關閉重啟後沒有人在等的 pending approvals（`system:recovery`）。
+- 回歸測試：`packages/core/test/approvalAbort.test.ts`（4 項；修正前全部失敗）。
 
 ### FG-017 — P1 — Event seq 配號與持久化原子化（2026-12-23）
 

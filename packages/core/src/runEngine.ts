@@ -414,6 +414,7 @@ export class RunEngine {
                   };
                 }
               },
+              onApprovalWait: (waiting) => this.setApprovalWait(run, waiting),
               dispatchClientTool: (c, def) => this.dispatchClientTool(run, c, def)
             },
             call
@@ -603,6 +604,16 @@ export class RunEngine {
     return definitions;
   }
 
+  /** Shows `awaiting_approval` while a tool call waits for a human, without overwriting a run that has ended. */
+  private setApprovalWait(run: RunRecord, waiting: boolean): void {
+    const stored = this.stores.runs.get(run.runId);
+    if (stored && TERMINAL_RUN_STATUSES.has(stored.status)) return;
+    if (waiting) run.status = 'awaiting_approval';
+    else if (run.status === 'awaiting_approval') run.status = 'running';
+    else return;
+    this.stores.runs.update(run);
+  }
+
   /* ── client tool dispatch ─────────────────────────────────────────── */
 
   private earlyToolResults = new Map<string, ToolResult>(); // `${runId}:${callId}` → result
@@ -673,6 +684,7 @@ export class RunEngine {
   /* ── crash recovery ───────────────────────────────────────────────── */
 
   recoverInterrupted(): number {
+    this.approvals.closeOrphans();
     const stuck = this.stores.runs.listNonTerminal();
     for (const run of stuck) {
       this.finishWithError(run, new FluxGateError('gateway.offline', 'gateway restarted while run was in flight', { retryable: true }));
