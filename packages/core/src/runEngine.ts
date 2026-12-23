@@ -191,9 +191,13 @@ export class RunEngine {
   }
 
   private pending = new Map<string, { task: TaskContract; request: RunRequest }>();
+  /** Runs this engine has launched and not yet finished, per App (queued runs are not counted). */
+  private launchedByApp = new Map<string, number>();
 
   private launch(run: RunRecord, ctx: AuthContext, task: TaskContract, request: RunRequest): void {
+    const appId = ctx.app.appId;
     this.runningCount++;
+    this.launchedByApp.set(appId, (this.launchedByApp.get(appId) ?? 0) + 1);
     void this.executeRun(run, ctx, task, request)
       .catch((err) => {
         this.log('error', 'run execution crashed', { runId: run.runId, err: String(err) });
@@ -204,17 +208,35 @@ export class RunEngine {
       })
       .finally(() => {
         this.runningCount--;
+        const left = (this.launchedByApp.get(appId) ?? 1) - 1;
+        if (left > 0) this.launchedByApp.set(appId, left);
+        else this.launchedByApp.delete(appId);
         this.pumpQueue();
       });
   }
 
+  /**
+   * Start queued runs while there is global capacity. Walks the queue in order and re-checks each
+   * run's App limit: a run whose App is already at maxConcurrentRuns stays queued in place, and
+   * runs of other Apps behind it may start, so one busy App cannot hold up the others.
+   */
   private pumpQueue(): void {
-    while (this.runningCount < this.config.maxGlobalConcurrent && this.queue.length > 0) {
-      const next = this.queue.shift()!;
+    let i = 0;
+    while (i < this.queue.length && this.runningCount < this.config.maxGlobalConcurrent) {
+      const next = this.queue[i]!;
       const stash = this.pending.get(next.runId);
-      this.pending.delete(next.runId);
       const run = this.stores.runs.get(next.runId);
-      if (!run || !stash || TERMINAL_RUN_STATUSES.has(run.status)) continue;
+      if (!run || !stash || TERMINAL_RUN_STATUSES.has(run.status)) {
+        this.queue.splice(i, 1);
+        this.pending.delete(next.runId);
+        continue;
+      }
+      if ((this.launchedByApp.get(next.ctx.app.appId) ?? 0) >= next.ctx.permissions.maxConcurrentRuns) {
+        i++;
+        continue;
+      }
+      this.queue.splice(i, 1);
+      this.pending.delete(next.runId);
       this.launch(run, next.ctx, stash.task, stash.request);
     }
   }
