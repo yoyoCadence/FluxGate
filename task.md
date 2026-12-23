@@ -59,6 +59,9 @@ FG-002 的 guard 僅存在於 live Run 記憶體；若 Gateway 在非冪等工�
 ### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消
 
 Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 partial output 標成 completed；`max_tokens`、OpenAI `response.incomplete` 與 refusal 未被正確失敗／正規化。要求 exactly one terminal provider event，迴圈結束後重查 AbortSignal，並對 truncated/incomplete 建立封閉錯誤語意與測試。
+### FG-007 — P1 — 佇列 pump 必須重查 App／Credential concurrency
+
+`pumpQueue()` 只檢查 global concurrency；App limit=1 且有多個 queued runs 時，第一個結束後可一次啟動多個同 App runs。dequeue 時重新計算每 App/credential active count，並加入三個 runs 與跨 App 公平性測試。
 
 ### FG-009 — P1 — 收緊 Admin／既有 WebSocket 授權邊界
 
@@ -131,6 +134,12 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 - `GET /v1/runs/:id/events` 新增 `limit`（1–1000）、`nextAfterSeq` 與 `hasMore`；`afterSeq`／`limit` 非法時回 400。既有欄位不變。
 - SDK 新增 `allEvents()` 分頁讀到底；`followRun()` 斷線補拉改用它。舊伺服器沒有 `hasMore` 時只取一頁，行為與以前相同。
 - 回歸測試：e2e 以 2100+ events 驗證 REST 分頁、SDK drain、非法參數 400、即時訂閱 backlog 與 live 交界 seq 連續。
+### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消（2026-12-23）
+
+- `consumeProvider()` 要求恰好一個終止事件：沒有 `done` → `provider.error`（retryable）；`done` 之後還有事件 → `provider.error`（不可重試）；迴圈結束後重查 AbortSignal，安靜返回的 adapter 不會讓 partial output 變成 completed。
+- `stopReason: 'max_tokens'` 與 `'error'` 一律失敗（`provider.error`，不可重試）。沿用既有錯誤碼，Error Contract 不新增代碼。
+- OpenAI adapter 處理 `response.incomplete`（截斷 → `max_tokens`，其他原因 → error）與 refusal；Anthropic adapter 處理 `stop_reason: refusal`，`max_tokens` 時不送出可能截斷的工具呼叫。
+- 回歸測試：`packages/core/test/providerTerminal.test.ts`（6 項；修正前 5 項失敗）。Adapter 本身的 fixture 測試仍屬 FG-011。
 
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
 

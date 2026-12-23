@@ -548,6 +548,9 @@ export class RunEngine {
     let sessionId: string | undefined;
     let modelUsed: string | undefined;
     let stopReason = 'end';
+    let terminated = false;
+    const fail = (message: string, retryable: boolean) =>
+      new FluxGateError('provider.error', message, { retryable, providerId: adapter.info.providerId, runId: run.runId });
 
     const iterator = adapter.execute(spec, {
       signal,
@@ -557,6 +560,8 @@ export class RunEngine {
 
     for await (const ev of iterator) {
       if (signal.aborted) throw abortReason(this.controllers.get(run.runId));
+      // exactly one terminal event: anything after `done` means the adapter broke the stream contract
+      if (terminated) throw fail(`provider sent '${ev.type}' after its terminal event`, false);
       switch (ev.type) {
         case 'text_delta':
           text += ev.text;
@@ -581,6 +586,7 @@ export class RunEngine {
           modelUsed = ev.model;
           break;
         case 'done':
+          terminated = true;
           stopReason = ev.stopReason;
           if (ev.finalText !== undefined && ev.finalText.length > text.length) text = ev.finalText;
           break;
@@ -595,6 +601,13 @@ export class RunEngine {
         }
       }
     }
+    // An adapter that returns quietly after an abort must not turn partial output into a completed run.
+    if (signal.aborted) throw abortReason(this.controllers.get(run.runId));
+    if (!terminated) throw fail('provider stream ended without a terminal event (output may be partial)', true);
+    if (stopReason === 'max_tokens') {
+      throw fail('provider output was truncated at the output token limit; raise maxOutputTokens or shorten the task', false);
+    }
+    if (stopReason === 'error') throw fail('provider reported an error stop without details', false);
     return { text, calls, stopReason, usage, sessionId, modelUsed };
   }
 
