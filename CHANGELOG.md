@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Event seq 配號與寫入改在同一個 transaction，寫入失敗不再留下永久 seq gap；payload 依 `EventPayloads` 驗證，不合形狀的事件在配號前被拒（FG-017）。
+
 ### Security
 
 - 集中實作 App ∩ Credential effective permissions，統一套用於簽發、HTTP/WS、discovery、routing、approval 與 tool pipeline；Credential 不再能藉 Origin/Profile 覆蓋、Scope 聯集、Tool 漏檢或自訂 rate limit 放寬 App。
@@ -13,6 +17,7 @@
 
 ### Tests
 
+- 新增 seq 原子性故障注入、非法 payload 與額外欄位保留測試。
 - 新增 allowlist/grant 空陣列、簽發衝突、Manifest 收窄、pairing/rotation、task/profile discovery、routing、HTTP/WS approval、tool exposure/pipeline、同名/多版本 tool policy 與雙層 rate-limit 回歸測試。
 - 新增 client side-effect tool 在 schema、task/credential permission、scope、審批拒絕與逾時時不得 dispatch，以及批准後事件順序的回歸測試。
 - 新增「非冪等工具後 Provider 失敗」、「工具結果未知」及非 retryable fallback 反例，並驗證安全閘門拒絕與冪等工具仍維持原有 retry/fallback。

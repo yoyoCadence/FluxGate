@@ -88,10 +88,6 @@ Approval waiter 未接 `AbortSignal`，run timeout 可被較長的 approval time
 
 Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
 
-### FG-017 — P1 — Event seq 配號與持久化必須原子化
-
-目前先增加 `runs.last_seq` 再驗證／INSERT event，失敗會留下永久 seq gap；`EventPayloads[type]` 也未實際驗證 payload。把 payload validation、seq allocation 與 event insert 放進同一 transaction，並用故障注入測試 gapless 不變量。
-
 ### FG-012 — P2 — 修正 facade、Admin UI 與 discovery 一致性
 
 OpenAI facade models 未完整套 effective profile/environment filter，facade Origin 行為與 native `/v1` 不一致；Admin UI 把 WS scheme 寫死為 `ws://`，HTTPS hosted mode 會被 mixed-content 阻擋。統一 auth/discovery helper，WS scheme 依 `location.protocol` 選擇。
@@ -121,6 +117,12 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - 無。
 
 ## Done
+
+### FG-017 — P1 — Event seq 配號與持久化原子化（2026-12-23）
+
+- `stores.events.appendNext()` 在同一個 transaction 內配號（`runs.last_seq`）、建構並 INSERT event；任何一步失敗都會 ROLLBACK，不留下永久 seq gap。
+- `RunEventBus.emit()` 在配號前以 `EventPayloads[type]` 驗證 payload；不符合文件形狀直接拋錯且不占 seq。存進資料庫的 payload 維持原樣（不剝除額外欄位）。
+- 回歸測試：`packages/core/test/eventSeq.test.ts`（非法 payload 不占 seq、以佔用下一個 seq 的故障注入驗證 INSERT 失敗後 rollback、額外欄位保留；修正前 2 項失敗）。
 
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
 
