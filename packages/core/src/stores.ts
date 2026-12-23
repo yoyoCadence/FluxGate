@@ -7,6 +7,8 @@ import {
   SessionRecordSchema,
   ApprovalRecordSchema,
   TaskContractSchema,
+  FluxGateError,
+  taskContractProblems,
   ToolDefinitionSchema,
   type AppManifest,
   type ApprovalRecord,
@@ -161,6 +163,8 @@ export class Stores {
   readonly tasks = {
     upsert: (task: TaskContract): TaskContract => {
       const parsed = TaskContractSchema.parse(task);
+      const problems = taskContractProblems(parsed);
+      if (problems.length) throw new FluxGateError('request.invalid', `invalid task contract ${parsed.taskId}@${parsed.version}: ${problems.join('; ')}`);
       this.db.sql
         .prepare(
           `INSERT INTO tasks (task_id, version, data, updated_at) VALUES (?, ?, ?, ?)
