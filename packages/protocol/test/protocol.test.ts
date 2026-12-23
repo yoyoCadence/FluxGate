@@ -65,6 +65,27 @@ describe('protocol schemas', () => {
     expect(() => ContextItemSchema.parse({ type: 'binary', content: 'x' })).toThrow();
   });
 
+  it('context items carry exactly one of content / ref, matching their type (FG-016)', () => {
+    expect(ContextItemSchema.safeParse({ type: 'text', content: 'hi' }).success).toBe(true);
+    expect(ContextItemSchema.safeParse({ type: 'json', content: null }).success).toBe(true);
+    expect(ContextItemSchema.safeParse({ type: 'file_ref', ref: 'artifact_1' }).success).toBe(true);
+    expect(ContextItemSchema.safeParse({ type: 'url', ref: 'https://example.com/a' }).success).toBe(true);
+    const bad: [unknown, string][] = [
+      [{ type: 'text' }, 'content'],                                   // nothing at all
+      [{ type: 'message_history' }, 'content'],
+      [{ type: 'text', ref: 'x' }, 'content'],                         // ref on an inline type
+      [{ type: 'text', content: 'a', ref: 'x' }, 'ref'],               // both
+      [{ type: 'file_ref' }, 'ref'],
+      [{ type: 'url', ref: '' }, 'ref'],
+      [{ type: 'url', ref: 'https://example.com', content: 'x' }, 'content']
+    ];
+    for (const [item, path] of bad) {
+      const r = ContextItemSchema.safeParse(item);
+      expect(r.success, JSON.stringify(item)).toBe(false);
+      if (!r.success) expect(r.error.issues.map((i) => i.path.join('.'))).toContain(path);
+    }
+  });
+
   it('validates run events strictly (gapless seq starts at 1)', () => {
     const ok = RunEventSchema.parse({
       protocolVersion: 'fluxgate/1.0',

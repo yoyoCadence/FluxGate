@@ -80,7 +80,7 @@ Approval waiter 未接 `AbortSignal`，run timeout 可被較長的 approval time
 
 ### FG-016 — P1 — 強化 Context Protocol 的 schema、ref 與總量邊界
 
-Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
+~~Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外~~（2026-12-24 已修：`file_ref`／`url` 只能有 ref，其他類型只能有 content；builder 遇到缺 content 回 `context.validation_failed`）；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
 
 ### FG-012 — P2 — 修正 facade、Admin UI 與 discovery 一致性
 
