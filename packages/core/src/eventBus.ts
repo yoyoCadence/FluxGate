@@ -1,4 +1,5 @@
 import {
+  EventPayloads,
   PROTOCOL_VERSION,
   RunEventSchema,
   type RunEvent,
@@ -30,18 +31,24 @@ export class RunEventBus {
     payload: Record<string, unknown>,
     trace: { correlationId?: string; sessionId?: string; appId?: string } = {}
   ): RunEvent {
-    const seq = this.stores.runs.nextSeq(runId);
-    const event = RunEventSchema.parse({
-      protocolVersion: PROTOCOL_VERSION,
-      eventId: newId('evt'),
-      runId,
-      seq,
-      ts: nowIso(),
-      type,
-      payload,
-      trace
-    });
-    this.stores.events.append(event);
+    // Validate the typed payload before a seq is taken. The stored payload stays exactly as emitted (zod would
+    // strip unknown keys), so this only rejects payloads that break the documented shape.
+    const check = EventPayloads[type].safeParse(payload);
+    if (!check.success) {
+      throw new Error(`invalid ${type} payload: ${check.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+    }
+    const event = this.stores.events.appendNext(runId, (seq) =>
+      RunEventSchema.parse({
+        protocolVersion: PROTOCOL_VERSION,
+        eventId: newId('evt'),
+        runId,
+        seq,
+        ts: nowIso(),
+        type,
+        payload,
+        trace
+      })
+    );
     for (const l of this.runListeners.get(runId) ?? []) safeCall(l, event);
     for (const l of this.globalListeners) safeCall(l, event);
     return event;
