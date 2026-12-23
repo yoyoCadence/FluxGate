@@ -56,6 +56,9 @@ FG-002 的 guard 僅存在於 live Run 記憶體；若 Gateway 在非冪等工�
 
 `storeOutput:false` 仍把 `message.delta` 與 `run.completed.output` 永久寫入 `run_events`，session history 也無條件保存 input/output；`retentionDays` 沒有 consumer。分離 live fan-out 與 persisted payload，明確定義不可 replay 的敏感內容，加入清除排程與重啟後驗證。
 
+### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消
+
+Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 partial output 標成 completed；`max_tokens`、OpenAI `response.incomplete` 與 refusal 未被正確失敗／正規化。要求 exactly one terminal provider event，迴圈結束後重查 AbortSignal，並對 truncated/incomplete 建立封閉錯誤語意與測試。
 ### FG-007 — P1 — 佇列 pump 必須重查 App／Credential concurrency
 
 `pumpQueue()` 只檢查 global concurrency；App limit=1 且有多個 queued runs 時，第一個結束後可一次啟動多個同 App runs。dequeue 時重新計算每 App/credential active count，並加入三個 runs 與跨 App 公平性測試。
@@ -107,6 +110,13 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 - 無。
 
 ## Done
+
+### FG-007 — P1 — 佇列 pump 必須重查 App 併發上限（2026-12-24）
+
+- `pumpQueue()` 依序走佇列，每筆重查該 App 已啟動的 runs（`launchedByApp`，記憶體計數）是否已達 `permissions.maxConcurrentRuns`；達上限的留在原位，後面其他 App 的 run 可以先用空出的全域名額。
+- 已取消或已結束的 queued run 直接移出佇列，不會啟動。
+- 回歸測試：`packages/core/test/queuePump.test.ts`（App 上限 1 時四個 runs 依序執行、跨 App 不互卡、忙碌 App 被略過、取消的 queued run 不啟動；修正前 2 項失敗：同時跑到 3 個、忙碌 App 搶到空位）。
+- 未做：Credential 層級的獨立計數。目前與 `schedule()` 相同，以 App 為計數單位、上限取 App ∩ Credential 的 effective 值。
 
 ### FG-017 — P1 — Event seq 配號與持久化原子化（2026-12-23）
 
