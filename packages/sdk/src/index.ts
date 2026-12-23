@@ -176,9 +176,27 @@ export class FluxGateClient {
   listRuns(limit = 50) { return this.request<{ runs: RunRecord[] }>('GET', `/v1/runs?limit=${limit}`); }
   cancelRun(runId: string, reason?: string) { return this.request<{ run: RunRecord }>('POST', `/v1/runs/${runId}/cancel`, { reason }); }
 
-  /** Replay persisted events (works after restarts — events are append-only). */
-  events(runId: string, afterSeq = 0) {
-    return this.request<{ events: RunEvent[]; lastSeq: number; status: string }>('GET', `/v1/runs/${runId}/events?afterSeq=${afterSeq}`);
+  /** Replay one page of persisted events (works after restarts — events are append-only). */
+  events(runId: string, afterSeq = 0, limit?: number) {
+    const q = `afterSeq=${afterSeq}` + (limit ? `&limit=${limit}` : '');
+    return this.request<{ events: RunEvent[]; lastSeq: number; status: string; nextAfterSeq?: number; hasMore?: boolean }>(
+      'GET',
+      `/v1/runs/${runId}/events?${q}`
+    );
+  }
+
+  /** Replay every persisted event after `afterSeq`, following pages until the server reports no more. */
+  async allEvents(runId: string, afterSeq = 0): Promise<RunEvent[]> {
+    const out: RunEvent[] = [];
+    let cursor = afterSeq;
+    for (;;) {
+      const page = await this.events(runId, cursor);
+      out.push(...page.events);
+      const next = page.nextAfterSeq ?? (page.events.length ? page.events[page.events.length - 1]!.seq : cursor);
+      // older servers send no hasMore: one page is all they offer
+      if (!page.hasMore || next <= cursor) return out;
+      cursor = next;
+    }
   }
 
   submitToolResult(runId: string, result: ToolResult) {
@@ -303,9 +321,9 @@ export class FluxGateClient {
           const delay = Math.min(15_000, 500 * 2 ** Math.min(reconnects, 5)) + Math.random() * 300;
           setTimeout(() => {
             if (closed) return;
-            void this.events(runId, lastSeq)
-              .then((r) => {
-                for (const e of r.events) handleEvent(e);
+            void this.allEvents(runId, lastSeq)
+              .then((list) => {
+                for (const e of list) handleEvent(e);
                 if (!closed) connect();
               })
               .catch(() => { if (!closed) connect(); });
