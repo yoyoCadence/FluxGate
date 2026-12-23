@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - Provider 串流沒有終止事件、被 `max_tokens` 截斷、在終止事件後仍有事件，或取消後安靜結束時，run 不再被標成 completed（FG-006）。OpenAI `response.incomplete`／refusal 與 Anthropic `refusal` 會正確失敗。
 
 ### Security
