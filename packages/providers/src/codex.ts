@@ -128,6 +128,7 @@ export class CodexProvider implements ProviderAdapter {
 
     let emitted = ''; // text already surfaced as deltas
     let finalText = '';
+    let turnCompleted = false; // codex's terminal event; without it the text so far is partial
     try {
       for await (const raw of proc.lines) {
         const ev = raw as Record<string, unknown>;
@@ -149,6 +150,7 @@ export class CodexProvider implements ProviderAdapter {
             if (type === 'item.completed' && text) finalText = text;
           }
         } else if (type === 'turn.completed') {
+          turnCompleted = true;
           const usage = ev.usage as Record<string, number> | undefined;
           if (usage) {
             yield {
@@ -180,6 +182,10 @@ export class CodexProvider implements ProviderAdapter {
       if (schemaDir) rmSync(schemaDir, { recursive: true, force: true });
     }
 
+    if (!turnCompleted) {
+      yield { type: 'error', code: 'provider.error', message: 'codex ended before the turn completed', retryable: true };
+      return;
+    }
     if (!finalText && !emitted) {
       yield { type: 'error', code: 'provider.error', message: 'codex produced no agent message', retryable: true };
       return;

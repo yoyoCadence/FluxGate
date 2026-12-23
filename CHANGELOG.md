@@ -6,8 +6,10 @@
 
 ### Fixed
 
+- Context item 必須剛好有 content 或 ref 其中一個，且與類型相符：`file_ref`／`url` 帶 ref，其他類型帶 content；不符的 run request 回 `request.invalid`。缺 content 的項目不再讓 context builder 丟出未處理的例外，改回 `context.validation_failed`（FG-016 的一部分）。
 - Session 只在建立它的同一個 Connection Profile 上續用 provider 原生 session；同一 provider 的另一個 profile（可能是別的模型、帳號或 workspace）會開新的 session，不再沿用舊的（FG-019 的一部分）。
 - 佇列中的 run 在名額空出時會重查所屬 App 的併發上限：App 上限 1 時不再一次啟動多個同 App runs；忙碌 App 的 run 留在佇列，其他 App 的 run 可先使用空位（FG-007）。
+- Codex 與 Claude Code CLI 的串流若沒有送出終止事件（Codex `turn.completed`、Claude Code `result`）就結束，或 CLI 以非零結束碼退出，run 會失敗（`provider.error`），不再把已輸出的部分文字當成完整回覆（FG-010 的一部分）。
 - Run 的 usage 總計會加總 cached input tokens 與修復輪的成本；任一輪沒有 provider 回報的 usage 或只是估算時，總計標為 `providerReported: false`（FG-019 的一部分）。
 - 封閉 Error Contract 的每個代碼都有對應的 HTTP 狀態碼；過去 `tool.permission_denied`、`approval.denied`、`run.timeout` 等 14 個代碼會回 500（FG-013 的一部分）。`ERROR_STATUS` 以 `Record<ErrorCode, number>` 型別強制完整，並有 contract test。
 - Codex 與 Claude Code CLI 因逾時被終止時，已輸出的部分內容不再被當成完整回覆；改回 `provider.timeout`（可重試）（FG-010 的一部分）。
@@ -29,6 +31,7 @@
 
 ### Tests
 
+- 新增 Codex 與 Claude Code CLI adapter 的 fixture 測試：以假 CLI 驗證 argv、stdin、resume、output schema 檔、串流 delta、usage、錯誤對應與截斷（FG-011）。
 - 新增 OpenAI 與 Anthropic adapter 的 fixture 測試：以本機假 API 讓官方 SDK 走真實 HTTP 與 SSE，覆蓋串流、usage、工具呼叫、錯誤對應與 abort，不消耗額度（FG-011 的一部分）。
 - 新增 seq 原子性故障注入、非法 payload 與額外欄位保留測試。
 - 新增 2100+ events 的分頁重播、SDK `allEvents()`、非法 cursor 與 replay/live 交界測試。

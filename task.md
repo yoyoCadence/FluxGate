@@ -66,13 +66,13 @@ Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 
 
 ### FG-010 — P1 — 隔離並校正 CLI subscription providers
 
-Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀取父目錄／其他本機資料；在有真正 read allowlist、OS/container 隔離與最小 child env 前維持預設停用並加強警告。另修正 `codex exec resume` argv 排序、resume 時遺失 system/context/structured instruction、~~timeout partial output 被當成功~~（2026-12-23 已修：`CliTimeoutError` → `provider.timeout`）及 retryable mapping；為 CLI argv/parser 加 fixture contract tests。
+Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀取父目錄／其他本機資料；在有真正 read allowlist、OS/container 隔離與最小 child env 前維持預設停用並加強警告。另修正 `codex exec resume` argv 排序、resume 時遺失 system/context/structured instruction、~~timeout partial output 被當成功~~（2026-12-23 已修：`CliTimeoutError` → `provider.timeout`）及 retryable mapping；~~為 CLI argv/parser 加 fixture contract tests~~（2026-12-24 已補）。另 2026-12-24：CLI 串流沒有終止事件（Codex `turn.completed`、Claude Code `result`）或非零結束碼時改為失敗，不再把部分輸出當完成。
 
 ### FG-011 — P1 — 為真實 Provider adapters 建立 contract tests
 
 目前 85 個修正後測試主要由 Mock 驅動，OpenAI、Anthropic、Codex、Claude Code 沒有 adapter 專屬測試。以錄製／手寫 fixture 驗證 streaming、tools、usage、session、abort、incomplete、quota/rate-limit 與 malformed native events，不消耗真實額度。
 
-進度（2026-12-23）：OpenAI 與 Anthropic adapter 已有 fixture 測試（`packages/providers/test/`，以本機假 API 讓官方 SDK 走真實 HTTP／SSE 解析）：streaming、model、usage、tool call 與 tool round 重播、structured output 參數、HTTP 錯誤對應、缺 API key、abort。Codex／Claude Code CLI adapter 的 argv／parser fixture 尚未做，與 FG-010 一起處理。
+進度（2026-12-23）：OpenAI 與 Anthropic adapter 已有 fixture 測試（`packages/providers/test/`，以本機假 API 讓官方 SDK 走真實 HTTP／SSE 解析）：streaming、model、usage、tool call 與 tool round 重播、structured output 參數、HTTP 錯誤對應、缺 API key、abort。Codex／Claude Code CLI adapter 的 argv／parser fixture 已補（2026-12-24，`packages/providers/test/cliAdapters.test.ts`：串流、usage、resume、output schema、錯誤對應、截斷）。
 
 ### FG-015 — P1 — Approval 必須遵守 run cancellation／deadline
 
@@ -80,7 +80,7 @@ Approval waiter 未接 `AbortSignal`，run timeout 可被較長的 approval time
 
 ### FG-016 — P1 — 強化 Context Protocol 的 schema、ref 與總量邊界
 
-Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
+~~Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外~~（2026-12-24 已修：`file_ref`／`url` 只能有 ref，其他類型只能有 content；builder 遇到缺 content 回 `context.validation_failed`）；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
 
 ### FG-012 — P2 — 修正 facade、Admin UI 與 discovery 一致性
 

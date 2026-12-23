@@ -164,8 +164,14 @@ export class ClaudeCodeProvider implements ProviderAdapter {
       yield { type: 'error', code: mapCliError(msg), message: msg.slice(0, 500), retryable: false };
       return;
     }
-    if (!sawResult && !streamedText) {
-      yield { type: 'error', code: 'provider.error', message: 'claude CLI produced no result event', retryable: true };
+    // the result event is the terminal one: streamed text without it is a cut-off answer
+    if (!sawResult) {
+      yield {
+        type: 'error',
+        code: 'provider.error',
+        message: streamedText ? 'claude CLI ended before its result event (partial answer dropped)' : 'claude CLI produced no result event',
+        retryable: true
+      };
       return;
     }
     yield { type: 'done', finalText: finalText ?? streamedText, stopReason: 'end' };
