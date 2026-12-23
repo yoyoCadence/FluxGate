@@ -37,6 +37,14 @@ export function runCliOnce(cmd: string, args: string[], timeoutMs = 15_000): { s
   return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
 }
 
+/** Thrown by a JSONL stream whose CLI was killed for running past its timeout: its output is incomplete. */
+export class CliTimeoutError extends Error {
+  constructor(cmd: string, timeoutMs: number) {
+    super(`CLI '${cmd}' did not finish within ${timeoutMs}ms; its output was cut off`);
+    this.name = 'CliTimeoutError';
+  }
+}
+
 export interface JsonlProcess {
   lines: AsyncGenerator<unknown>;
   child: ChildProcess;
@@ -91,7 +99,11 @@ export function spawnJsonl(opts: {
   };
   const onAbort = () => kill();
   opts.signal.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(kill, opts.timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    kill();
+  }, opts.timeoutMs);
   timer.unref();
 
   async function* generate(): AsyncGenerator<unknown> {
@@ -120,6 +132,8 @@ export function spawnJsonl(opts: {
       if (spawnError) throw new Error(`failed to launch CLI '${opts.cmd}': ${(spawnError as Error).message}`);
       const code: number | null = child.exitCode ?? (await new Promise((r) => child.once('close', r)));
       if (opts.signal.aborted) return;
+      // output before a timeout kill is partial: never let it end like a normal run
+      if (timedOut) throw new CliTimeoutError(opts.cmd, opts.timeoutMs);
       if (code !== 0 && !sawAny) {
         throw new Error(`CLI exited with code ${code}: ${stderrChunks.join('').trim().slice(0, 500) || 'no output'}`);
       }
