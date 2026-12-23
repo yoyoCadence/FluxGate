@@ -6,6 +6,10 @@
 
 ### Fixed
 
+- Run 的 usage 總計會加總 cached input tokens 與修復輪的成本；任一輪沒有 provider 回報的 usage 或只是估算時，總計標為 `providerReported: false`（FG-019 的一部分）。
+
+### Fixed
+
 - Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - Event seq 配號與寫入改在同一個 transaction，寫入失敗不再留下永久 seq gap；payload 依 `EventPayloads` 驗證，不合形狀的事件在配號前被拒（FG-017）。
 - 超過 1000 筆事件的 run：WS 訂閱、REST 補拉與 SDK 斷線重連都會完整重播，不再漏掉 backlog 後段（FG-008）。`GET /v1/runs/:id/events` 新增 `limit`、`nextAfterSeq`、`hasMore`。
