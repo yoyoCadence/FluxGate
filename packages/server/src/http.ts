@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { FluxGateError } from '@fluxgate/protocol';
+import { FluxGateError, type ErrorCode } from '@fluxgate/protocol';
 import { redactText } from '@fluxgate/core';
 
 export interface HttpContext {
@@ -21,7 +21,11 @@ interface Route {
   handler: Handler;
 }
 
-const ERROR_STATUS: Record<string, number> = {
+/**
+ * HTTP status for every code in the closed Error Contract. Typed as Record<ErrorCode, …> so adding a code
+ * without a status fails the typecheck instead of quietly answering 500.
+ */
+export const ERROR_STATUS: Record<ErrorCode, number> = {
   'request.invalid': 400,
   'input.validation_failed': 422,
   'context.validation_failed': 422,
@@ -52,7 +56,21 @@ const ERROR_STATUS: Record<string, number> = {
   'routing.no_candidate': 409,
   'capability.unsupported': 409,
   'gateway.offline': 503,
-  'relay.unavailable': 503
+  'relay.unavailable': 503,
+  'task.version_incompatible': 409,
+  'tool.validation_failed': 422,
+  'tool.result_validation_failed': 422,
+  'tool.permission_denied': 403,
+  'approval.denied': 403,
+  'approval.timeout': 408,
+  'run.cancelled': 409,
+  'run.timeout': 504,
+  'run.max_steps_exceeded': 422,
+  'run.max_tool_calls_exceeded': 422,
+  'run.retry_exhausted': 502,
+  'provider.not_installed': 503,
+  'provider.disabled': 503,
+  'internal.error': 500
 };
 
 /** Minimal dependency-free router with JSON bodies and protocol error mapping. */
