@@ -94,7 +94,7 @@ Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 
 
 ### FG-012 — P2 — 修正 facade、Admin UI 與 discovery 一致性
 
-OpenAI facade models 未完整套 effective profile/environment filter，facade Origin 行為與 native `/v1` 不一致；Admin UI 把 WS scheme 寫死為 `ws://`，HTTPS hosted mode 會被 mixed-content 阻擋。統一 auth/discovery helper，WS scheme 依 `location.protocol` 選擇。
+OpenAI facade models 未完整套 effective profile/environment filter，facade Origin 行為與 native `/v1` 不一致；~~Admin UI 把 WS scheme 寫死為 `ws://`~~（2026-12-23 已修：依 `location.protocol` 選 `wss://`／`ws://`）。統一 auth/discovery helper，WS scheme 依 `location.protocol` 選擇。
 
 ### FG-013 — P2 — 補強設定、錯誤映射與 system app lifecycle
 

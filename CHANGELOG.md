@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - SDK 的 `FluxGateApiError` 在 HTTP、`run.failed` 與 WS 訂閱錯誤三條路徑都保留 `details`、`providerId`、`runId`（FG-020）。
 
 ### Security
