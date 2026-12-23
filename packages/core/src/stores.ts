@@ -42,6 +42,9 @@ export class Stores {
         .run(parsed.appId, J(parsed), now, now);
       return parsed;
     },
+    /** Whether the app has a row at all, active or disabled (get() returns active apps only). */
+    exists: (appId: string): boolean =>
+      this.db.sql.prepare('SELECT 1 FROM apps WHERE app_id = ?').get(appId) !== undefined,
     get: (appId: string): AppManifest | null => {
       const row = this.db.sql.prepare('SELECT manifest, status FROM apps WHERE app_id = ?').get(appId) as
         | { manifest: string; status: string }
