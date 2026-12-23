@@ -64,10 +64,6 @@ Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 
 
 `pumpQueue()` 只檢查 global concurrency；App limit=1 且有多個 queued runs 時，第一個結束後可一次啟動多個同 App runs。dequeue 時重新計算每 App/credential active count，並加入三個 runs 與跨 App 公平性測試。
 
-### FG-008 — P1 — 超過 1000 events 的 gapless replay
-
-`RunEventBus.subscribe()` 只讀一次預設上限 1000 的 backlog；較長 run 會永久漏掉後續 persisted events，再直接收到較大的 live seq。實作分頁直到 high-water mark、REST pagination 與 SDK drain loop，測試 1000+ events 和 replay/live 交界。
-
 ### FG-009 — P1 — 收緊 Admin／既有 WebSocket 授權邊界
 
 `/admin/ws` 未套 `adminAllowRemote`／loopback guard 且 token 非 constant-time 比較；Relay 轉送會被 gateway 視為 loopback。既有 App WS 也不會在 credential revoke/disable、token expiry 或 Manifest/Credential 收窄後重新驗證。共用 admin guard、Relay 阻擋 `/admin*`、辨識可信 proxy/relay，並對長連線做有效期、撤銷與 effective-permissions 重驗。
@@ -126,6 +122,12 @@ json/composite task 可缺 output schema、protocolVersion 接受任意值、cat
 - `FluxGateApiError` 新增 `providerId`、`runId` 與 `fromShape()`；HTTP 錯誤、`run.failed` event、WS subscription error 全部經同一個正規化，保留 code、message、retryable、details、providerId、runId。建構子新增的參數為選填，既有呼叫不受影響。
 - 取消（`run.cancelled`、client abort）也帶上 `runId`。
 - 回歸測試：e2e 比對同一個失敗經 WS 與 REST 的欄位，以及 subscription／HTTP 錯誤（修正前失敗）。
+### FG-008 — P1 — 超過 1000 events 的 gapless replay（2026-12-23）
+
+- `RunEventBus.subscribe()` 依 `REPLAY_PAGE`（1000）分頁讀完整段 backlog 才接即時事件；WS 訂閱長 run 不再跳號。
+- `GET /v1/runs/:id/events` 新增 `limit`（1–1000）、`nextAfterSeq` 與 `hasMore`；`afterSeq`／`limit` 非法時回 400。既有欄位不變。
+- SDK 新增 `allEvents()` 分頁讀到底；`followRun()` 斷線補拉改用它。舊伺服器沒有 `hasMore` 時只取一頁，行為與以前相同。
+- 回歸測試：e2e 以 2100+ events 驗證 REST 分頁、SDK drain、非法參數 400、即時訂閱 backlog 與 live 交界 seq 連續。
 
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
 
