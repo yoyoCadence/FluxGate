@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CAPABILITY_KEYS } from './capability.js';
+import { checkSchemaCompiles } from './jsonSchema.js';
 
 /** Routing Policy (protocol §6). */
 export const RoutingPolicySchema = z.object({
@@ -99,4 +100,53 @@ export function taskVersionCompatible(requested: string | undefined, actual: str
   const [reqMajor] = requested.split('.');
   const [actMajor] = actual.split('.');
   return reqMajor === actMajor;
+}
+
+/** Protocol versions this gateway accepts in a Task Contract. */
+export const SUPPORTED_TASK_PROTOCOL = /^fluxgate\/1\.\d+$/;
+
+/**
+ * Problems that make a Task Contract unsafe to store. Checked when a task is written, not when one is read, so
+ * tasks already in a database keep loading. An empty list means the contract can be stored.
+ */
+export function taskContractProblems(task: TaskContract): string[] {
+  const problems: string[] = [];
+  if (!SUPPORTED_TASK_PROTOCOL.test(task.protocolVersion)) {
+    problems.push(`protocolVersion '${task.protocolVersion}' is not supported (expected fluxgate/1.x)`);
+  }
+  if (task.outputMode === 'json' && !task.outputSchema) problems.push("outputMode 'json' needs an outputSchema");
+  for (const [label, schema] of [
+    ['inputSchema', task.inputSchema],
+    ['outputSchema', task.outputSchema],
+    ['contextSchema', task.contextSchema]
+  ] as const) {
+    if (!schema) continue;
+    const err = checkSchemaCompiles(schema);
+    if (err) problems.push(`${label} does not compile: ${err}`);
+  }
+  return problems;
+}
+
+/** Orders x.y.z versions numerically (1.10.0 after 1.9.0). */
+export function compareTaskVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * Picks the stored version that serves a request. No request → the newest version. A request for a version
+ * that exists → that version. Otherwise the newest version with the same major that is not older than the
+ * request; never one from another major. Returns null when nothing compatible is stored.
+ */
+export function resolveTaskVersion(available: string[], requested?: string): string | null {
+  const sorted = [...available].sort(compareTaskVersions).reverse();
+  if (!requested) return sorted[0] ?? null;
+  if (available.includes(requested)) return requested;
+  const [major] = requested.split('.');
+  return sorted.find((v) => v.split('.')[0] === major && compareTaskVersions(v, requested) >= 0) ?? null;
 }
