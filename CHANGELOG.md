@@ -13,6 +13,7 @@
 - Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - Event seq 配號與寫入改在同一個 transaction，寫入失敗不再留下永久 seq gap；payload 依 `EventPayloads` 驗證，不合形狀的事件在配號前被拒（FG-017）。
 - SDK 的 `FluxGateApiError` 在 HTTP、`run.failed` 與 WS 訂閱錯誤三條路徑都保留 `details`、`providerId`、`runId`（FG-020）。
+- 超過 1000 筆事件的 run：WS 訂閱、REST 補拉與 SDK 斷線重連都會完整重播，不再漏掉 backlog 後段（FG-008）。`GET /v1/runs/:id/events` 新增 `limit`、`nextAfterSeq`、`hasMore`。
 - Provider 串流沒有終止事件、被 `max_tokens` 截斷、在終止事件後仍有事件，或取消後安靜結束時，run 不再被標成 completed（FG-006）。OpenAI `response.incomplete`／refusal 與 Anthropic `refusal` 會正確失敗。
 
 ### Security
@@ -25,6 +26,7 @@
 ### Tests
 
 - 新增 seq 原子性故障注入、非法 payload 與額外欄位保留測試。
+- 新增 2100+ events 的分頁重播、SDK `allEvents()`、非法 cursor 與 replay/live 交界測試。
 - 新增 provider 終止事件契約測試：缺少 `done`、截斷、`stopReason: error`、終止後事件、取消後安靜返回。
 - 新增 allowlist/grant 空陣列、簽發衝突、Manifest 收窄、pairing/rotation、task/profile discovery、routing、HTTP/WS approval、tool exposure/pipeline、同名/多版本 tool policy 與雙層 rate-limit 回歸測試。
 - 新增 client side-effect tool 在 schema、task/credential permission、scope、審批拒絕與逾時時不得 dispatch，以及批准後事件順序的回歸測試。
