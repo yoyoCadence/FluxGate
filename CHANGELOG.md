@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 超過 1000 筆事件的 run：WS 訂閱、REST 補拉與 SDK 斷線重連都會完整重播，不再漏掉 backlog 後段（FG-008）。`GET /v1/runs/:id/events` 新增 `limit`、`nextAfterSeq`、`hasMore`。
+
 ### Security
 
 - 集中實作 App ∩ Credential effective permissions，統一套用於簽發、HTTP/WS、discovery、routing、approval 與 tool pipeline；Credential 不再能藉 Origin/Profile 覆蓋、Scope 聯集、Tool 漏檢或自訂 rate limit 放寬 App。
@@ -13,6 +17,7 @@
 
 ### Tests
 
+- 新增 2100+ events 的分頁重播、SDK `allEvents()`、非法 cursor 與 replay/live 交界測試。
 - 新增 allowlist/grant 空陣列、簽發衝突、Manifest 收窄、pairing/rotation、task/profile discovery、routing、HTTP/WS approval、tool exposure/pipeline、同名/多版本 tool policy 與雙層 rate-limit 回歸測試。
 - 新增 client side-effect tool 在 schema、task/credential permission、scope、審批拒絕與逾時時不得 dispatch，以及批准後事件順序的回歸測試。
 - 新增「非冪等工具後 Provider 失敗」、「工具結果未知」及非 retryable fallback 反例，並驗證安全閘門拒絕與冪等工具仍維持原有 retry/fallback。
