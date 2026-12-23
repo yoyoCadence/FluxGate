@@ -95,8 +95,9 @@ export class RelayServer {
     let tunnel: Tunnel | null = null;
     const registerTimer = setTimeout(() => { if (!tunnel) ws.terminate(); }, 10_000);
 
-    // e.g. a frame over maxPayload: ws reports it here and closes with 1009
-    ws.on('error', () => ws.terminate());
+    // e.g. a frame over maxPayload: ws closes the connection itself (1009). Terminating here would race that
+    // close frame; the listener only exists because an unhandled 'error' event would end the relay process.
+    ws.on('error', () => undefined);
     ws.on('message', (data: RawData) => {
       try {
         const frame = parseRelayFrame(String(data));
@@ -267,7 +268,7 @@ export class RelayServer {
   private handleAppWs(app: WebSocket, tunnel: Tunnel, pathWithQuery: string, req: IncomingMessage): void {
     const id = `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     tunnel.pendingWs.set(id, app);
-    app.on('error', () => app.terminate()); // an unhandled 'error' event would end the relay process
+    app.on('error', () => undefined); // ws closes the socket itself; an unhandled 'error' event would end the relay
     tunnel.ws.send(
       JSON.stringify({ t: 'ws-open', id, path: pathWithQuery, headers: pickForwardHeaders(req.headers) } satisfies RelayFrame)
     );
