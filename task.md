@@ -106,7 +106,7 @@ json/composite task 可缺 output schema、protocolVersion 接受任意值、cat
 
 ### FG-019 — P2 — 修正 run quota、usage 與 session accounting
 
-`maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；usage aggregation 固定 `providerReported:true` 且漏 cached tokens；native session resume 只比 providerId，可能跨 profile/model 沿用。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
+`maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；~~usage aggregation 固定 `providerReported:true` 且漏 cached tokens~~（2026-12-23 已修：`addUsage()`）；native session resume 只比 providerId，可能跨 profile/model 沿用。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
 
 ## Blocked
 
