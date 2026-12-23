@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Run 的 usage 總計會加總 cached input tokens 與修復輪的成本；任一輪沒有 provider 回報的 usage 或只是估算時，總計標為 `providerReported: false`（FG-019 的一部分）。
 - Codex 與 Claude Code CLI 因逾時被終止時，已輸出的部分內容不再被當成完整回覆；改回 `provider.timeout`（可重試）（FG-010 的一部分）。
 
 ### Fixed
