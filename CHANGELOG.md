@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Run 的 usage 總計會加總 cached input tokens 與修復輪的成本；任一輪沒有 provider 回報的 usage 或只是估算時，總計標為 `providerReported: false`（FG-019 的一部分）。
 - 請求不存在的 Task 版本時，改用同 major 中不舊於請求的最新版本，不再拿最新的跨 major 版本後報錯；寫入 Task Contract 時檢查 protocolVersion、`json` 模式必須有 `outputSchema`、各 JSON Schema 能編譯。已存在資料庫的 Task 照常讀取（FG-018 的 Task 部分）。
 
 ### Fixed
