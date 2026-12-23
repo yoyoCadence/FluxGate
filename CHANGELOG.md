@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Provider 串流沒有終止事件、被 `max_tokens` 截斷、在終止事件後仍有事件，或取消後安靜結束時，run 不再被標成 completed（FG-006）。OpenAI `response.incomplete`／refusal 與 Anthropic `refusal` 會正確失敗。
+
 ### Security
 
 - 集中實作 App ∩ Credential effective permissions，統一套用於簽發、HTTP/WS、discovery、routing、approval 與 tool pipeline；Credential 不再能藉 Origin/Profile 覆蓋、Scope 聯集、Tool 漏檢或自訂 rate limit 放寬 App。
@@ -13,6 +17,7 @@
 
 ### Tests
 
+- 新增 provider 終止事件契約測試：缺少 `done`、截斷、`stopReason: error`、終止後事件、取消後安靜返回。
 - 新增 allowlist/grant 空陣列、簽發衝突、Manifest 收窄、pairing/rotation、task/profile discovery、routing、HTTP/WS approval、tool exposure/pipeline、同名/多版本 tool policy 與雙層 rate-limit 回歸測試。
 - 新增 client side-effect tool 在 schema、task/credential permission、scope、審批拒絕與逾時時不得 dispatch，以及批准後事件順序的回歸測試。
 - 新增「非冪等工具後 Provider 失敗」、「工具結果未知」及非 retryable fallback 反例，並驗證安全閘門拒絕與冪等工具仍維持原有 retry/fallback。

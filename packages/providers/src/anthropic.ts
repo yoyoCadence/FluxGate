@@ -160,6 +160,15 @@ export class AnthropicProvider implements ProviderAdapter {
     }
 
     yield { type: 'usage', usage: { inputTokens, outputTokens, providerReported: true } };
+    if (stopReason === 'refusal') {
+      yield { type: 'error', code: 'provider.error', message: 'model refused to continue (stop_reason=refusal)', retryable: false };
+      return;
+    }
+    if (stopReason === 'max_tokens') {
+      // a cut-off reply may hold half a tool call: report the truncation, never the partial calls
+      yield { type: 'done', finalText, stopReason: 'max_tokens' };
+      return;
+    }
     const calls: ToolCall[] = [...toolAcc.values()].map((t) => {
       let args: unknown = {};
       try { args = t.json ? JSON.parse(t.json) : {}; } catch { args = { _raw: t.json }; }
@@ -169,7 +178,7 @@ export class AnthropicProvider implements ProviderAdapter {
     yield {
       type: 'done',
       finalText,
-      stopReason: stopReason === 'tool_use' || calls.length > 0 ? 'tool_calls' : stopReason === 'max_tokens' ? 'max_tokens' : 'end'
+      stopReason: stopReason === 'tool_use' || calls.length > 0 ? 'tool_calls' : 'end'
     };
   }
 

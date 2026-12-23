@@ -124,6 +124,8 @@ export class OpenAIProvider implements ProviderAdapter {
 
     const calls: ToolCall[] = [];
     let finalText = '';
+    let refusal = '';
+    let truncated = false;
     try {
       for await (const ev of stream) {
         const type = ev.type as string;
@@ -143,8 +145,20 @@ export class OpenAIProvider implements ProviderAdapter {
               arguments: args
             });
           }
-        } else if (type === 'response.completed') {
-          const resp = (ev as { response?: { usage?: { input_tokens?: number; output_tokens?: number }; model?: string } }).response;
+        } else if (type === 'response.refusal.delta') {
+          refusal += (ev as { delta?: string }).delta ?? '';
+        } else if (type === 'response.completed' || type === 'response.incomplete') {
+          const resp = (ev as {
+            response?: { usage?: { input_tokens?: number; output_tokens?: number }; model?: string; incomplete_details?: { reason?: string } };
+          }).response;
+          if (type === 'response.incomplete') {
+            const reason = resp?.incomplete_details?.reason ?? 'unknown';
+            if (reason !== 'max_output_tokens') {
+              yield { type: 'error', code: 'provider.error', message: `response incomplete: ${reason}`, retryable: false };
+              return;
+            }
+            truncated = true;
+          }
           if (resp?.model) yield { type: 'model', model: resp.model };
           if (resp?.usage) {
             yield {
@@ -168,6 +182,15 @@ export class OpenAIProvider implements ProviderAdapter {
       return;
     }
 
+    if (refusal) {
+      yield { type: 'error', code: 'provider.error', message: `model refused: ${refusal.slice(0, 400)}`, retryable: false };
+      return;
+    }
+    if (truncated) {
+      // a cut-off reply may hold half a tool call: report the truncation, never the partial calls
+      yield { type: 'done', finalText, stopReason: 'max_tokens' };
+      return;
+    }
     for (const call of calls) yield { type: 'tool_call', call };
     yield { type: 'done', finalText, stopReason: calls.length > 0 ? 'tool_calls' : 'end' };
   }

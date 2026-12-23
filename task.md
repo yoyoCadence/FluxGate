@@ -56,10 +56,6 @@ FG-002 的 guard 僅存在於 live Run 記憶體；若 Gateway 在非冪等工�
 
 `storeOutput:false` 仍把 `message.delta` 與 `run.completed.output` 永久寫入 `run_events`，session history 也無條件保存 input/output；`retentionDays` 沒有 consumer。分離 live fan-out 與 persisted payload，明確定義不可 replay 的敏感內容，加入清除排程與重啟後驗證。
 
-### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消
-
-Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 partial output 標成 completed；`max_tokens`、OpenAI `response.incomplete` 與 refusal 未被正確失敗／正規化。要求 exactly one terminal provider event，迴圈結束後重查 AbortSignal，並對 truncated/incomplete 建立封閉錯誤語意與測試。
-
 ### FG-007 — P1 — 佇列 pump 必須重查 App／Credential concurrency
 
 `pumpQueue()` 只檢查 global concurrency；App limit=1 且有多個 queued runs 時，第一個結束後可一次啟動多個同 App runs。dequeue 時重新計算每 App/credential active count，並加入三個 runs 與跨 App 公平性測試。
@@ -121,6 +117,13 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - 無。
 
 ## Done
+
+### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消（2026-12-23）
+
+- `consumeProvider()` 要求恰好一個終止事件：沒有 `done` → `provider.error`（retryable）；`done` 之後還有事件 → `provider.error`（不可重試）；迴圈結束後重查 AbortSignal，安靜返回的 adapter 不會讓 partial output 變成 completed。
+- `stopReason: 'max_tokens'` 與 `'error'` 一律失敗（`provider.error`，不可重試）。沿用既有錯誤碼，Error Contract 不新增代碼。
+- OpenAI adapter 處理 `response.incomplete`（截斷 → `max_tokens`，其他原因 → error）與 refusal；Anthropic adapter 處理 `stop_reason: refusal`，`max_tokens` 時不送出可能截斷的工具呼叫。
+- 回歸測試：`packages/core/test/providerTerminal.test.ts`（6 項；修正前 5 項失敗）。Adapter 本身的 fixture 測試仍屬 FG-011。
 
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
 
