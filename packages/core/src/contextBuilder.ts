@@ -57,10 +57,15 @@ export function buildPrompt(opts: {
         throw new FluxGateError('context.validation_failed', `${label}: ${check.errors?.join('; ')}`);
       }
     }
-    let text =
+    const serialized =
       item.type === 'json' || typeof item.content !== 'string'
         ? JSON.stringify(item.content, null, 0)
         : item.content;
+    // the schema requires content for inline types; an item built without it must not crash the run
+    if (typeof serialized !== 'string') {
+      throw new FluxGateError('context.validation_failed', `${label}: a ${item.type} item needs content`);
+    }
+    let text = serialized;
     if (item.redaction.redactSecrets) text = redactText(text, item.redaction.patterns);
     const { maxChars, strategy } = item.truncation;
     if (text.length > maxChars) {
