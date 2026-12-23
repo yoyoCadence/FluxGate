@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - 超過 1000 筆事件的 run：WS 訂閱、REST 補拉與 SDK 斷線重連都會完整重播，不再漏掉 backlog 後段（FG-008）。`GET /v1/runs/:id/events` 新增 `limit`、`nextAfterSeq`、`hasMore`。
 
 ### Security

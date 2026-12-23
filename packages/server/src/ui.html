@@ -91,6 +91,8 @@
 </dialog>
 
 <script>
+// wss:// when the console is served over HTTPS (e.g. behind a TLS proxy); ws:// would be blocked as mixed content
+const WS_ORIGIN=(location.protocol==='https:'?'wss://':'ws://')+location.host;
 'use strict';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -365,7 +367,7 @@ async function runConsole(){
     const r=await api('/test-run',{method:'POST',body:{taskId:$('#tcTask').value,input:JSON.parse($('#tcInput').value),profileId:$('#tcProfile').value||undefined}});
     tcRunId=r.run.runId;$('#tcCancel').disabled=false;
     if(tcWs)tcWs.close();
-    tcWs=new WebSocket(`ws://${location.host}/admin/ws?token=${encodeURIComponent(TOK)}`);
+    tcWs=new WebSocket(`${WS_ORIGIN}/admin/ws?token=${encodeURIComponent(TOK)}`);
     let text='';
     tcWs.onmessage=ev=>{
       const msg=JSON.parse(ev.data);
@@ -597,7 +599,7 @@ async function pgRunTask(){
     pg.runId=r.run.runId;$('#pgCancel').disabled=false;
     $('#pgState').innerHTML=`<span class="spin"></span>執行中 <code>${esc(pg.runId)}</code>`;
     if(pg.ws)pg.ws.close();
-    const ws=new WebSocket(`ws://${location.host}/v1/ws?token=${encodeURIComponent(pg.cred)}`);
+    const ws=new WebSocket(`${WS_ORIGIN}/v1/ws?token=${encodeURIComponent(pg.cred)}`);
     pg.ws=ws;
     let text='';
     ws.onopen=()=>ws.send(JSON.stringify({op:'subscribe',runId:pg.runId,afterSeq:0}));
