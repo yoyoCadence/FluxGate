@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Session 只在建立它的同一個 Connection Profile 上續用 provider 原生 session；同一 provider 的另一個 profile（可能是別的模型、帳號或 workspace）會開新的 session，不再沿用舊的（FG-019 的一部分）。
 - 佇列中的 run 在名額空出時會重查所屬 App 的併發上限：App 上限 1 時不再一次啟動多個同 App runs；忙碌 App 的 run 留在佇列，其他 App 的 run 可先使用空位（FG-007）。
 - Run 的 usage 總計會加總 cached input tokens 與修復輪的成本；任一輪沒有 provider 回報的 usage 或只是估算時，總計標為 `providerReported: false`（FG-019 的一部分）。
 - 封閉 Error Contract 的每個代碼都有對應的 HTTP 狀態碼；過去 `tool.permission_denied`、`approval.denied`、`run.timeout` 等 14 個代碼會回 500（FG-013 的一部分）。`ERROR_STATUS` 以 `Record<ErrorCode, number>` 型別強制完整，並有 contract test。

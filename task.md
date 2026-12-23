@@ -100,7 +100,7 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 
 ### FG-019 — P2 — 修正 run quota、usage 與 session accounting
 
-`maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；~~usage aggregation 固定 `providerReported:true` 且漏 cached tokens~~（2026-12-23 已修：`addUsage()`）；native session resume 只比 providerId，可能跨 profile/model 沿用。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
+`maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；~~usage aggregation 固定 `providerReported:true` 且漏 cached tokens~~（2026-12-23 已修：`addUsage()`）；~~native session resume 只比 providerId，可能跨 profile/model 沿用~~（2026-12-24 已修：也要同一個 profile 才續用；task／workspace 層級的指紋仍待做）。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
 
 ## Blocked
 
