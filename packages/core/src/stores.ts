@@ -293,6 +293,22 @@ export class Stores {
         .prepare('INSERT INTO run_events (run_id, seq, type, event, ts) VALUES (?, ?, ?, ?, ?)')
         .run(parsed.runId, parsed.seq, parsed.type, J(parsed), parsed.ts);
     },
+    /**
+     * Allocates the next seq for a run and inserts the event built for it in ONE transaction: if building or
+     * inserting fails, `runs.last_seq` rolls back too, so a failed emit never leaves a permanent gap.
+     */
+    appendNext: (runId: string, build: (seq: number) => RunEvent): RunEvent => {
+      this.db.sql.exec('BEGIN');
+      try {
+        const event = build(this.runs.nextSeq(runId));
+        this.events.append(event);
+        this.db.sql.exec('COMMIT');
+        return event;
+      } catch (err) {
+        this.db.sql.exec('ROLLBACK');
+        throw err;
+      }
+    },
     list: (runId: string, afterSeq = 0, limit = 1000): RunEvent[] => {
       const rows = this.db.sql
         .prepare('SELECT event FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?')
