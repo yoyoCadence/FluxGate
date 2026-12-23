@@ -20,15 +20,38 @@ export interface FluxGateClientOptions {
 }
 
 export class FluxGateApiError extends Error {
+  /** Provider that produced the error, when the gateway reported one. */
+  providerId?: string;
+  /** Run the error belongs to, when known. */
+  runId?: string;
+
   constructor(
     public code: string,
     message: string,
     public retryable: boolean,
     public status?: number,
-    public details?: unknown
+    public details?: unknown,
+    extra: { providerId?: string; runId?: string } = {}
   ) {
     super(message);
     this.name = 'FluxGateApiError';
+    this.providerId = extra.providerId;
+    this.runId = extra.runId;
+  }
+
+  /**
+   * Builds the error from the gateway's error shape. HTTP responses, `run.failed` events and WS subscription
+   * errors all go through here, so the same failure carries the same fields whichever path reported it.
+   */
+  static fromShape(
+    shape: { code?: string; message?: string; retryable?: boolean; details?: unknown; providerId?: string; runId?: string } | undefined,
+    fallback: { code: string; message: string; status?: number; runId?: string }
+  ): FluxGateApiError {
+    const e = shape ?? {};
+    return new FluxGateApiError(e.code ?? fallback.code, e.message ?? fallback.message, e.retryable ?? false, fallback.status, e.details, {
+      providerId: e.providerId,
+      runId: e.runId ?? fallback.runId
+    });
   }
 }
 
@@ -91,10 +114,9 @@ export class FluxGateClient {
       },
       body: body !== undefined ? JSON.stringify(body) : undefined
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string; retryable?: boolean; details?: unknown } };
+    const data = (await res.json().catch(() => ({}))) as { error?: Parameters<typeof FluxGateApiError.fromShape>[0] };
     if (!res.ok) {
-      const e = data.error ?? {};
-      throw new FluxGateApiError(e.code ?? 'internal.error', e.message ?? `HTTP ${res.status}`, e.retryable ?? false, res.status, e.details);
+      throw FluxGateApiError.fromShape(data.error, { code: 'internal.error', message: `HTTP ${res.status}`, status: res.status });
     }
     return data as T;
   }
@@ -202,7 +224,7 @@ export class FluxGateClient {
 
       const onAbort = () => {
         void this.cancelRun(runId, 'aborted by client').catch(() => {});
-        finish(() => reject(new FluxGateApiError('run.cancelled', 'aborted by client', false)));
+        finish(() => reject(new FluxGateApiError('run.cancelled', 'aborted by client', false, undefined, undefined, { runId })));
       };
       opts.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -244,10 +266,11 @@ export class FluxGateClient {
             })
           );
         } else if (event.type === 'run.failed') {
-          const e = (event.payload as { error: { code: string; message: string; retryable: boolean } }).error;
-          finish(() => reject(new FluxGateApiError(e.code, e.message, e.retryable)));
+          const e = (event.payload as { error?: Parameters<typeof FluxGateApiError.fromShape>[0] }).error;
+          finish(() => reject(FluxGateApiError.fromShape(e, { code: 'internal.error', message: 'run failed', runId })));
         } else if (event.type === 'run.cancelled') {
-          finish(() => reject(new FluxGateApiError('run.cancelled', String((event.payload as { reason?: string }).reason ?? 'cancelled'), false)));
+          const reason = String((event.payload as { reason?: string }).reason ?? 'cancelled');
+          finish(() => reject(new FluxGateApiError('run.cancelled', reason, false, undefined, undefined, { runId })));
         }
       };
 
@@ -262,13 +285,13 @@ export class FluxGateClient {
         };
         ws.onmessage = (msg: MessageEvent) => {
           touch();
-          let frame: { op: string; event?: RunEvent; error?: { code: string; message: string; retryable: boolean } };
+          let frame: { op: string; event?: RunEvent; error?: Parameters<typeof FluxGateApiError.fromShape>[0] & { code: string } };
           try { frame = JSON.parse(String(msg.data)); } catch { return; }
           if (frame.op === 'event' && frame.event) handleEvent(frame.event);
           else if (frame.op === 'error' && frame.error) {
             // subscription errors are fatal; run errors arrive as events
             if (frame.error.code === 'run.not_found' || frame.error.code.startsWith('auth.')) {
-              finish(() => reject(new FluxGateApiError(frame.error!.code, frame.error!.message, frame.error!.retryable)));
+              finish(() => reject(FluxGateApiError.fromShape(frame.error, { code: 'internal.error', message: 'subscription failed', runId })));
             }
           }
         };
