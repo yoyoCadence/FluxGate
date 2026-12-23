@@ -92,7 +92,7 @@ OpenAI facade models 未完整套 effective profile/environment filter，facade 
 
 ### FG-013 — P2 — 補強設定、錯誤映射與 system app lifecycle
 
-Config deep merge 缺 runtime schema與數值範圍；部分封閉 error code 落到 HTTP 500；停用 seeded demo/console app 後重啟可能因 `apps.get()` 隱藏 disabled row 而失敗。加入 config validation、完整 error mapping contract test，並將 system app 的存在性與可停用政策分離。
+Config deep merge 缺 runtime schema與數值範圍；~~部分封閉 error code 落到 HTTP 500~~（2026-12-23 已修：每個代碼都有狀態碼並有 contract test）；停用 seeded demo/console app 後重啟可能因 `apps.get()` 隱藏 disabled row 而失敗。加入 config validation、完整 error mapping contract test，並將 system app 的存在性與可停用政策分離。
 
 ### FG-014 — P2 — Relay backpressure 與資源回收
 
