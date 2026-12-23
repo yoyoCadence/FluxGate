@@ -282,6 +282,18 @@ describe('end-to-end sample A app (Direct Local Mode)', () => {
   });
 });
 
+describe('admin UI', () => {
+  it('opens its WebSockets with wss:// when served over HTTPS', async () => {
+    const html = await (await fetch(`${server.baseUrl}/admin`)).text();
+    expect(html).not.toContain('`ws://${location.host}');
+    const line = html.split('\n').find((l) => l.startsWith('const WS_ORIGIN='))!;
+    expect(line).toBeTruthy();
+    const origin = (protocol: string) => new Function('location', `${line}; return WS_ORIGIN;`)({ protocol, host: 'gw.example:8443' });
+    expect(origin('https:')).toBe('wss://gw.example:8443');
+    expect(origin('http:')).toBe('ws://gw.example:8443');
+  });
+});
+
 describe('admin API guard', () => {
   it('rejects wrong admin tokens', async () => {
     const res = await fetch(`${server.baseUrl}/admin/api/overview`, { headers: { 'x-admin-token': 'nope' } });
