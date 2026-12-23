@@ -66,7 +66,7 @@ FG-002 的 guard 僅存在於 live Run 記憶體；若 Gateway 在非冪等工�
 
 ### FG-010 — P1 — 隔離並校正 CLI subscription providers
 
-Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀取父目錄／其他本機資料；在有真正 read allowlist、OS/container 隔離與最小 child env 前維持預設停用並加強警告。另修正 `codex exec resume` argv 排序、resume 時遺失 system/context/structured instruction、timeout partial output 被當成功及 retryable mapping；為 CLI argv/parser 加 fixture contract tests。
+Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀取父目錄／其他本機資料；在有真正 read allowlist、OS/container 隔離與最小 child env 前維持預設停用並加強警告。另修正 `codex exec resume` argv 排序、resume 時遺失 system/context/structured instruction、~~timeout partial output 被當成功~~（2026-12-23 已修：`CliTimeoutError` → `provider.timeout`）及 retryable mapping；為 CLI argv/parser 加 fixture contract tests。
 
 ### FG-011 — P1 — 為真實 Provider adapters 建立 contract tests
 
