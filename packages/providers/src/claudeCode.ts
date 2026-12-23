@@ -7,7 +7,7 @@ import {
   type ProviderRunContext,
   type ProviderRunSpec
 } from '@fluxgate/protocol';
-import { checkCliVersion, spawnJsonl } from './cliUtil.js';
+import { CliTimeoutError, checkCliVersion, spawnJsonl } from './cliUtil.js';
 
 /**
  * Claude Code subscription runtime — uses the user's own logged-in Claude
@@ -157,6 +157,10 @@ export class ClaudeCodeProvider implements ProviderAdapter {
     } catch (err) {
       if (ctx.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof CliTimeoutError) {
+        yield { type: 'error', code: 'provider.timeout', message: msg, retryable: true };
+        return;
+      }
       yield { type: 'error', code: mapCliError(msg), message: msg.slice(0, 500), retryable: false };
       return;
     }

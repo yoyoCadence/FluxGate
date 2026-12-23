@@ -10,7 +10,7 @@ import {
   type ProviderRunContext,
   type ProviderRunSpec
 } from '@fluxgate/protocol';
-import { checkCliVersion, runCliOnce, spawnJsonl } from './cliUtil.js';
+import { CliTimeoutError, checkCliVersion, runCliOnce, spawnJsonl } from './cliUtil.js';
 
 /**
  * Codex subscription runtime — uses the user's logged-in Codex CLI via its
@@ -170,6 +170,10 @@ export class CodexProvider implements ProviderAdapter {
     } catch (err) {
       if (ctx.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof CliTimeoutError) {
+        yield { type: 'error', code: 'provider.timeout', message: msg, retryable: true };
+        return;
+      }
       yield { type: 'error', code: mapCodexError(msg), message: msg.slice(0, 500), retryable: false };
       return;
     } finally {

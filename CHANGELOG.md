@@ -6,6 +6,10 @@
 
 ### Fixed
 
+- Codex 與 Claude Code CLI 因逾時被終止時，已輸出的部分內容不再被當成完整回覆；改回 `provider.timeout`（可重試）（FG-010 的一部分）。
+
+### Fixed
+
 - Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - Event seq 配號與寫入改在同一個 transaction，寫入失敗不再留下永久 seq gap；payload 依 `EventPayloads` 驗證，不合形狀的事件在配號前被拒（FG-017）。
 
