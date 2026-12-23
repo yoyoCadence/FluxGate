@@ -96,7 +96,7 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 
 ### FG-018 — P2 — 收緊 Task／Tool contract 與版本解析
 
-json/composite task 可缺 output schema、protocolVersion 接受任意值、catalog upsert 未 compile JSON Schema，且不存在的舊 minor 版本可能錯選最新跨-major Task；Tool 也只按 name 取最新版，App `registeredTools` 亦可出現同名多版本而讓 exposure/pipeline 選到不同定義。加入 schema refinements、拒絕或正規化同名 App tool、upsert validation，以及 Task/Tool major pinning／compatible version resolution。
+~~json/composite task 可缺 output schema、protocolVersion 接受任意值、catalog upsert 未 compile JSON Schema，且不存在的舊 minor 版本可能錯選最新跨-major Task~~（2026-12-23 已修 Task 部分：`taskContractProblems()`、`resolveTaskVersion()`）；Tool 也只按 name 取最新版，App `registeredTools` 亦可出現同名多版本而讓 exposure/pipeline 選到不同定義。加入 schema refinements、拒絕或正規化同名 App tool、upsert validation，以及 Task/Tool major pinning／compatible version resolution。
 
 ### FG-019 — P2 — 修正 run quota、usage 與 session accounting
 

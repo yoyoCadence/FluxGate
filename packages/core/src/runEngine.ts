@@ -5,7 +5,7 @@ import {
   PROTOCOL_VERSION,
   RunRequestSchema,
   TERMINAL_RUN_STATUSES,
-  taskVersionCompatible,
+  resolveTaskVersion,
   validateJson,
   type AvailabilityStatus,
   type ConnectionProfile,
@@ -78,11 +78,14 @@ export class RunEngine {
     }
     const request = parsed.data;
 
-    const task = this.stores.tasks.get(request.taskId, request.taskVersion && this.stores.tasks.versions(request.taskId).includes(request.taskVersion) ? request.taskVersion : undefined);
-    if (!task) throw new FluxGateError('task.not_found', `unknown task: ${request.taskId}`);
-    if (!taskVersionCompatible(request.taskVersion, task.version)) {
-      throw new FluxGateError('task.version_incompatible', `requested ${request.taskId}@${request.taskVersion}, gateway has ${task.version}`);
+    const versions = this.stores.tasks.versions(request.taskId);
+    if (versions.length === 0) throw new FluxGateError('task.not_found', `unknown task: ${request.taskId}`);
+    const version = resolveTaskVersion(versions, request.taskVersion);
+    if (!version) {
+      throw new FluxGateError('task.version_incompatible', `requested ${request.taskId}@${request.taskVersion}, gateway has ${versions.join(', ')}`);
     }
+    const task = this.stores.tasks.get(request.taskId, version);
+    if (!task) throw new FluxGateError('task.not_found', `unknown task: ${request.taskId}`);
     this.auth.authorizeTask(ctx, task);
 
     const inputCheck = validateJson(task.inputSchema, request.input);
