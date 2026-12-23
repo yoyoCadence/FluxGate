@@ -379,7 +379,12 @@ export class RunEngine {
 
     const usageTotal: Usage = { inputTokens: 0, outputTokens: 0, providerReported: true };
     const toolRounds: ToolRound[] = [];
-    let providerSessionId = session?.providerSessionId && session.providerId === profile.providerId ? session.providerSessionId : undefined;
+    // Resume a provider-native session only on the profile that created it: another profile of the same
+    // provider can mean another model, account or workspace (CLI providers), so it starts a fresh one.
+    let providerSessionId =
+      session?.providerSessionId && session.providerId === profile.providerId && session.profileId === profile.profileId
+        ? session.providerSessionId
+        : undefined;
     let finalText = '';
     let model = profile.model;
 
