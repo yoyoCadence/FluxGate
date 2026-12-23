@@ -1,6 +1,8 @@
 import { request as httpRequest } from 'node:http';
 import { WebSocket, type RawData } from 'ws';
-import { RELAY_PROTOCOL_VERSION, sanitizeCloseCode, type RelayFrame } from './protocol.js';
+import {
+  DEFAULT_MAX_FRAME_BYTES, MAX_QUEUED_WS_MESSAGES, RELAY_PROTOCOL_VERSION, parseRelayFrame, sanitizeCloseCode, type RelayFrame
+} from './protocol.js';
 
 export interface ConnectorOptions {
   relayUrl: string; // wss://relay.example/connector
@@ -10,6 +12,8 @@ export interface ConnectorOptions {
   localHost: string;
   localPort: number;
   log?: (level: string, msg: string) => void;
+  /** Largest frame accepted from the relay (bytes). */
+  maxFrameBytes?: number;
 }
 
 export interface ConnectorStatus {
@@ -73,7 +77,7 @@ export class RelayConnector {
   private connect(): void {
     if (this.stopped) return;
     this.state = 'connecting';
-    const ws = new WebSocket(this.opts.relayUrl);
+    const ws = new WebSocket(this.opts.relayUrl, { maxPayload: this.opts.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES });
     this.ws = ws;
 
     ws.on('open', () => {
@@ -81,49 +85,12 @@ export class RelayConnector {
     });
 
     ws.on('message', (data: RawData) => {
-      let frame: RelayFrame;
+      const frame = parseRelayFrame(String(data));
+      if (!frame) return; // malformed or unknown frame: ignore it, never throw
       try {
-        frame = JSON.parse(String(data));
-      } catch {
-        return;
-      }
-      switch (frame.t) {
-        case 'registered':
-          this.state = 'connected';
-          this.since = new Date().toISOString();
-          this.attempts = 0;
-          this.lastError = undefined;
-          this.log('info', `connected to ${this.opts.relayUrl} as ${this.opts.gatewayId}`);
-          break;
-        case 'reject':
-          this.lastError = `relay rejected registration: ${frame.reason}`;
-          this.log('error', this.lastError);
-          this.stopped = true; // credentials wrong — don't hammer the relay
-          ws.close();
-          break;
-        case 'ping':
-          ws.send(JSON.stringify({ t: 'pong', at: new Date().toISOString() } satisfies RelayFrame));
-          break;
-        case 'req':
-          this.forwardHttp(frame);
-          break;
-        case 'ws-open':
-          this.openLocalWs(frame);
-          break;
-        case 'ws-msg': {
-          const local = this.localWs.get(frame.id);
-          const text = Buffer.from(frame.dataB64, 'base64').toString('utf8');
-          if (local?.readyState === WebSocket.OPEN) local.send(text);
-          else this.localWsQueues.get(frame.id)?.push(text); // buffer until open
-          break;
-        }
-        case 'ws-close': {
-          const local = this.localWs.get(frame.id);
-          try { local?.close(sanitizeCloseCode(frame.code), frame.reason ?? ''); } catch { local?.terminate(); }
-          this.localWs.delete(frame.id);
-          this.localWsQueues.delete(frame.id);
-          break;
-        }
+        this.onFrame(ws, frame);
+      } catch (err) {
+        this.log('warn', `dropped a relay frame: ${(err as Error).message}`);
       }
     });
 
@@ -147,11 +114,73 @@ export class RelayConnector {
     });
   }
 
+  private onFrame(ws: WebSocket, frame: RelayFrame): void {
+    switch (frame.t) {
+      case 'registered':
+        this.state = 'connected';
+        this.since = new Date().toISOString();
+        this.attempts = 0;
+        this.lastError = undefined;
+        this.log('info', `connected to ${this.opts.relayUrl} as ${this.opts.gatewayId}`);
+        break;
+      case 'reject':
+        this.lastError = `relay rejected registration: ${frame.reason}`;
+        this.log('error', this.lastError);
+        this.stopped = true; // credentials wrong — don't hammer the relay
+        ws.close();
+        break;
+      case 'ping':
+        ws.send(JSON.stringify({ t: 'pong', at: new Date().toISOString() } satisfies RelayFrame));
+        break;
+      case 'req':
+        this.forwardHttp(frame);
+        break;
+      case 'ws-open':
+        this.openLocalWs(frame);
+        break;
+      case 'ws-msg': {
+        const local = this.localWs.get(frame.id);
+        const text = Buffer.from(frame.dataB64, 'base64').toString('utf8');
+        if (local?.readyState === WebSocket.OPEN) local.send(text);
+        else {
+          const queue = this.localWsQueues.get(frame.id);
+          if (!queue) break;
+          if (queue.length >= MAX_QUEUED_WS_MESSAGES) {
+            // the local socket never opened in time: give up on it rather than grow without bound
+            local?.terminate();
+            this.localWs.delete(frame.id);
+            this.localWsQueues.delete(frame.id);
+            this.send({ t: 'ws-close', id: frame.id, code: 1008, reason: 'too many queued messages' });
+            break;
+          }
+          queue.push(text); // buffer until open
+        }
+        break;
+      }
+      case 'ws-close': {
+        const local = this.localWs.get(frame.id);
+        try { local?.close(sanitizeCloseCode(frame.code), frame.reason ?? ''); } catch { local?.terminate(); }
+        this.localWs.delete(frame.id);
+        this.localWsQueues.delete(frame.id);
+        break;
+      }
+    }
+  }
+
   private send(frame: RelayFrame): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
   }
 
   private forwardHttp(frame: Extract<RelayFrame, { t: 'req' }>): void {
+    try {
+      this.startLocalRequest(frame);
+    } catch (err) {
+      // e.g. an invalid method, path or header value: answer this request, keep the tunnel
+      this.send({ t: 'res-error', id: frame.id, message: (err as Error).message });
+    }
+  }
+
+  private startLocalRequest(frame: Extract<RelayFrame, { t: 'req' }>): void {
     const req = httpRequest(
       {
         host: this.opts.localHost,
@@ -176,7 +205,13 @@ export class RelayConnector {
 
   private openLocalWs(frame: Extract<RelayFrame, { t: 'ws-open' }>): void {
     const url = `ws://${this.opts.localHost}:${this.opts.localPort}${frame.path}`;
-    const local = new WebSocket(url, { headers: frame.headers });
+    let local: WebSocket;
+    try {
+      local = new WebSocket(url, { headers: frame.headers });
+    } catch (err) {
+      this.send({ t: 'ws-open-fail', id: frame.id, message: (err as Error).message });
+      return;
+    }
     this.localWs.set(frame.id, local);
     this.localWsQueues.set(frame.id, []);
     local.on('open', () => {

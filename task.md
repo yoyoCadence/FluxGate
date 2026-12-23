@@ -36,10 +36,6 @@
 
 ## Next
 
-### FG-004 — P0 — Relay 對未認證 frame fail closed
-
-公開 `/connector` 與本機 connector 對 `JSON.parse` 後的任意值直接存取 `frame.t`／token；`null`、錯型 token 或特殊 gatewayId 可在未認證階段拋出未捕捉例外並終止 Relay。加入 runtime schema、frame/queue 大小上限、own-key token lookup、protocol-version 驗證及 callback 邊界 catch；用 malformed/fuzz frame 與 aborted upload 測試。
-
 ### FG-022 — P1 — 定義並強制 Run 資源的 Credential ownership
 
 `submitToolResult()` 與部分 run/session/approval 操作只檢查 App，導致同一 App 的另一張 Credential 可能替非自身建立的 Run 回傳工具結果或操作資源。先定義「原 Credential 專屬」與可委派能力的邊界，再讓 HTTP／WS 共用 ownership guard；加入同 App 跨 Credential 的 tool result、cancel、events、session 與 approval 反例測試。
@@ -121,6 +117,13 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - 無。
 
 ## Done
+
+### FG-004 — P0 — Relay 對未認證 frame fail closed（2026-12-23）
+
+- 新增 `parseRelayFrame()` runtime schema：非物件、未知 `t`、欄位型別錯誤（token 非字串、status 非 100–599 整數、headers 值非字串等）一律回 `null`，讀取端不再對 `JSON.parse` 的任意值取屬性。
+- Relay：註冊前收到任何無效或非 `register` frame 即關閉該連線；token 查詢只看 own key（`__proto__`、`toString` 等回 4001）；protocol version 不符回 `reject` 並以 4002 關閉；frame 上限 `maxFrameBytes`（預設 8 MiB，超過 1009）；message handler、HTTP handler（中斷上傳）與 App WebSocket 的錯誤都在邊界攔下，只結束該連線。
+- Connector：同樣用 `parseRelayFrame()` 忽略無效 frame；本機 HTTP/WS 建立時的同步例外回 `res-error`／`ws-open-fail`；本機 socket 開啟前的佇列上限 256 則，超過即關閉並回 `ws-close` 1008。
+- 回歸測試：`packages/relay/test/relay-hardening.test.ts`（34 項；修正前 13 項失敗或讓 Relay 卡住）。
 
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
 

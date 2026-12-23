@@ -29,7 +29,7 @@
 
 - **Origin 驗證**:帶 Origin header 的請求必須命中 App/憑證的 `origins` 白名單(CORS 反射 + 伺服器端強制,等效 CSRF 防護;API 無 cookie 認證,無 ambient authority)
 - 瀏覽器只該持有 `fgt_` 短效 token(由你的 BFF 用 `POST /v1/auth/token` 兌換);永久 `fgk_` 不得進前端
-- Relay:本機**只出站** WSS;家用網路零開埠。Relay 只認證 connector(per-gateway token,常數時間比較)、路由與轉送 — 不儲存請求內容、接觸不到 Provider 憑證;App 憑證僅以 TLS 過境(等同任何 HTTPS 邊緣)。標頭走白名單轉發
+- Relay:本機**只出站** WSS;家用網路零開埠。Relay 只認證 connector(per-gateway token,常數時間比較)、路由與轉送 — 不儲存請求內容、接觸不到 Provider 憑證;App 憑證僅以 TLS 過境(等同任何 HTTPS 邊緣)。標頭走白名單轉發。Relay 與 connector 都先以 runtime schema 驗證每個 frame；註冊前的任何無效 frame、版本不符或超過 `maxFrameBytes`（預設 8 MiB）的 frame 只會關閉該連線
 - 重放/重複:Idempotency-Key(綁 App+input hash,衝突回 409);token 含 `jti`+`exp`;WS 事件以 seq 去重
 - 憑證比較一律 `timingSafeEqual`
 
