@@ -80,6 +80,8 @@ Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀�
 
 目前 85 個修正後測試主要由 Mock 驅動，OpenAI、Anthropic、Codex、Claude Code 沒有 adapter 專屬測試。以錄製／手寫 fixture 驗證 streaming、tools、usage、session、abort、incomplete、quota/rate-limit 與 malformed native events，不消耗真實額度。
 
+進度（2026-12-23）：OpenAI 與 Anthropic adapter 已有 fixture 測試（`packages/providers/test/`，以本機假 API 讓官方 SDK 走真實 HTTP／SSE 解析）：streaming、model、usage、tool call 與 tool round 重播、structured output 參數、HTTP 錯誤對應、缺 API key、abort。Codex／Claude Code CLI adapter 的 argv／parser fixture 尚未做，與 FG-010 一起處理。
+
 ### FG-015 — P1 — Approval 必須遵守 run cancellation／deadline
 
 Approval waiter 未接 `AbortSignal`，run timeout 可被較長的 approval timeout 拖延；run 也未進入宣告的 `awaiting_approval` 狀態。讓 cancellation/deadline 立即解除 waiter、更新 approval 與 run 狀態，並在 crash recovery 收斂 orphan approvals。
