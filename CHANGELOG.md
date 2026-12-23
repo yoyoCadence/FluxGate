@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- SDK 的 `FluxGateApiError` 在 HTTP、`run.failed` 與 WS 訂閱錯誤三條路徑都保留 `details`、`providerId`、`runId`（FG-020）。
+
 ### Security
 
 - 集中實作 App ∩ Credential effective permissions，統一套用於簽發、HTTP/WS、discovery、routing、approval 與 tool pipeline；Credential 不再能藉 Origin/Profile 覆蓋、Scope 聯集、Tool 漏檢或自訂 rate limit 放寬 App。
