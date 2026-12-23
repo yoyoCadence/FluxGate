@@ -26,6 +26,7 @@
 
 ### Tests
 
+- 新增 OpenAI 與 Anthropic adapter 的 fixture 測試：以本機假 API 讓官方 SDK 走真實 HTTP 與 SSE，覆蓋串流、usage、工具呼叫、錯誤對應與 abort，不消耗額度（FG-011 的一部分）。
 - 新增 seq 原子性故障注入、非法 payload 與額外欄位保留測試。
 - 新增 2100+ events 的分頁重播、SDK `allEvents()`、非法 cursor 與 replay/live 交界測試。
 - 新增 provider 終止事件契約測試：缺少 `done`、截斷、`stopReason: error`、終止後事件、取消後安靜返回。
