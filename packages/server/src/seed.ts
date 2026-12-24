@@ -269,8 +269,9 @@ export function seed(gw: Gateway, cfg: ServerConfig): { demoCredentialToken?: st
     if (!gw.stores.tasks.get(t.taskId, t.version)) gw.stores.tasks.upsert(t);
   }
 
-  // console app: used by the admin Task Test Console (all envs)
-  if (!gw.stores.apps.get('fluxgate-console')) {
+  // console app: used by the admin Task Test Console (all envs).
+  // exists(), not get(): an app the admin disabled must stay disabled and keep its edits.
+  if (!gw.stores.apps.exists('fluxgate-console')) {
     gw.stores.apps.upsert({
       protocolVersion: 'fluxgate/1.0',
       appId: 'fluxgate-console',
@@ -294,7 +295,7 @@ export function seed(gw: Gateway, cfg: ServerConfig): { demoCredentialToken?: st
 
   let demoCredentialToken: string | undefined;
   if (cfg.env === 'dev') {
-    if (!gw.stores.apps.get('demo-app')) {
+    if (!gw.stores.apps.exists('demo-app')) {
       gw.stores.apps.upsert({
         protocolVersion: 'fluxgate/1.0',
         appId: 'demo-app',

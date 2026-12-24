@@ -1,4 +1,5 @@
 import {
+  EventPayloads,
   PROTOCOL_VERSION,
   RunEventSchema,
   type RunEvent,
@@ -8,6 +9,9 @@ import { Stores } from './stores.js';
 import { newId, nowIso } from './ids.js';
 
 export type RunEventListener = (event: RunEvent) => void;
+
+/** Largest page read from the store at once; replay keeps paging until it reaches the high-water mark. */
+export const REPLAY_PAGE = 1000;
 
 /**
  * Persists every event (append-only) before fan-out, so a subscriber that
@@ -27,18 +31,24 @@ export class RunEventBus {
     payload: Record<string, unknown>,
     trace: { correlationId?: string; sessionId?: string; appId?: string } = {}
   ): RunEvent {
-    const seq = this.stores.runs.nextSeq(runId);
-    const event = RunEventSchema.parse({
-      protocolVersion: PROTOCOL_VERSION,
-      eventId: newId('evt'),
-      runId,
-      seq,
-      ts: nowIso(),
-      type,
-      payload,
-      trace
-    });
-    this.stores.events.append(event);
+    // Validate the typed payload before a seq is taken. The stored payload stays exactly as emitted (zod would
+    // strip unknown keys), so this only rejects payloads that break the documented shape.
+    const check = EventPayloads[type].safeParse(payload);
+    if (!check.success) {
+      throw new Error(`invalid ${type} payload: ${check.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+    }
+    const event = this.stores.events.appendNext(runId, (seq) =>
+      RunEventSchema.parse({
+        protocolVersion: PROTOCOL_VERSION,
+        eventId: newId('evt'),
+        runId,
+        seq,
+        ts: nowIso(),
+        type,
+        payload,
+        trace
+      })
+    );
     for (const l of this.runListeners.get(runId) ?? []) safeCall(l, event);
     for (const l of this.globalListeners) safeCall(l, event);
     return event;
@@ -59,9 +69,16 @@ export class RunEventBus {
       this.runListeners.set(runId, set);
     }
     set.add(gated);
-    for (const e of this.stores.events.list(runId, afterSeq)) {
-      maxReplayed = Math.max(maxReplayed, e.seq);
-      safeCall(listener, e);
+    // Page through the whole backlog, not just the first page: a long run can hold far more than one page,
+    // and stopping early would skip straight to the next live seq. The store is synchronous, so no live event
+    // can interleave with this loop.
+    for (;;) {
+      const page = this.stores.events.list(runId, maxReplayed, REPLAY_PAGE);
+      for (const e of page) {
+        maxReplayed = Math.max(maxReplayed, e.seq);
+        safeCall(listener, e);
+      }
+      if (page.length < REPLAY_PAGE) break;
     }
     return () => {
       set!.delete(gated);
@@ -74,8 +91,8 @@ export class RunEventBus {
     return () => this.globalListeners.delete(listener);
   }
 
-  replay(runId: string, afterSeq = 0, limit = 1000): RunEvent[] {
-    return this.stores.events.list(runId, afterSeq, limit);
+  replay(runId: string, afterSeq = 0, limit = REPLAY_PAGE): RunEvent[] {
+    return this.stores.events.list(runId, afterSeq, Math.min(limit, REPLAY_PAGE));
   }
 }
 

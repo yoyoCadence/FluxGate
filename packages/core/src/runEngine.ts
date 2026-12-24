@@ -5,7 +5,7 @@ import {
   PROTOCOL_VERSION,
   RunRequestSchema,
   TERMINAL_RUN_STATUSES,
-  taskVersionCompatible,
+  resolveTaskVersion,
   validateJson,
   type AvailabilityStatus,
   type ConnectionProfile,
@@ -78,11 +78,14 @@ export class RunEngine {
     }
     const request = parsed.data;
 
-    const task = this.stores.tasks.get(request.taskId, request.taskVersion && this.stores.tasks.versions(request.taskId).includes(request.taskVersion) ? request.taskVersion : undefined);
-    if (!task) throw new FluxGateError('task.not_found', `unknown task: ${request.taskId}`);
-    if (!taskVersionCompatible(request.taskVersion, task.version)) {
-      throw new FluxGateError('task.version_incompatible', `requested ${request.taskId}@${request.taskVersion}, gateway has ${task.version}`);
+    const versions = this.stores.tasks.versions(request.taskId);
+    if (versions.length === 0) throw new FluxGateError('task.not_found', `unknown task: ${request.taskId}`);
+    const version = resolveTaskVersion(versions, request.taskVersion);
+    if (!version) {
+      throw new FluxGateError('task.version_incompatible', `requested ${request.taskId}@${request.taskVersion}, gateway has ${versions.join(', ')}`);
     }
+    const task = this.stores.tasks.get(request.taskId, version);
+    if (!task) throw new FluxGateError('task.not_found', `unknown task: ${request.taskId}`);
     this.auth.authorizeTask(ctx, task);
 
     const inputCheck = validateJson(task.inputSchema, request.input);
@@ -188,9 +191,13 @@ export class RunEngine {
   }
 
   private pending = new Map<string, { task: TaskContract; request: RunRequest }>();
+  /** Runs this engine has launched and not yet finished, per App (queued runs are not counted). */
+  private launchedByApp = new Map<string, number>();
 
   private launch(run: RunRecord, ctx: AuthContext, task: TaskContract, request: RunRequest): void {
+    const appId = ctx.app.appId;
     this.runningCount++;
+    this.launchedByApp.set(appId, (this.launchedByApp.get(appId) ?? 0) + 1);
     void this.executeRun(run, ctx, task, request)
       .catch((err) => {
         this.log('error', 'run execution crashed', { runId: run.runId, err: String(err) });
@@ -201,17 +208,35 @@ export class RunEngine {
       })
       .finally(() => {
         this.runningCount--;
+        const left = (this.launchedByApp.get(appId) ?? 1) - 1;
+        if (left > 0) this.launchedByApp.set(appId, left);
+        else this.launchedByApp.delete(appId);
         this.pumpQueue();
       });
   }
 
+  /**
+   * Start queued runs while there is global capacity. Walks the queue in order and re-checks each
+   * run's App limit: a run whose App is already at maxConcurrentRuns stays queued in place, and
+   * runs of other Apps behind it may start, so one busy App cannot hold up the others.
+   */
   private pumpQueue(): void {
-    while (this.runningCount < this.config.maxGlobalConcurrent && this.queue.length > 0) {
-      const next = this.queue.shift()!;
+    let i = 0;
+    while (i < this.queue.length && this.runningCount < this.config.maxGlobalConcurrent) {
+      const next = this.queue[i]!;
       const stash = this.pending.get(next.runId);
-      this.pending.delete(next.runId);
       const run = this.stores.runs.get(next.runId);
-      if (!run || !stash || TERMINAL_RUN_STATUSES.has(run.status)) continue;
+      if (!run || !stash || TERMINAL_RUN_STATUSES.has(run.status)) {
+        this.queue.splice(i, 1);
+        this.pending.delete(next.runId);
+        continue;
+      }
+      if ((this.launchedByApp.get(next.ctx.app.appId) ?? 0) >= next.ctx.permissions.maxConcurrentRuns) {
+        i++;
+        continue;
+      }
+      this.queue.splice(i, 1);
+      this.pending.delete(next.runId);
       this.launch(run, next.ctx, stash.task, stash.request);
     }
   }
@@ -354,7 +379,12 @@ export class RunEngine {
 
     const usageTotal: Usage = { inputTokens: 0, outputTokens: 0, providerReported: true };
     const toolRounds: ToolRound[] = [];
-    let providerSessionId = session?.providerSessionId && session.providerId === profile.providerId ? session.providerSessionId : undefined;
+    // Resume a provider-native session only on the profile that created it: another profile of the same
+    // provider can mean another model, account or workspace (CLI providers), so it starts a fresh one.
+    let providerSessionId =
+      session?.providerSessionId && session.providerId === profile.providerId && session.profileId === profile.profileId
+        ? session.providerSessionId
+        : undefined;
     let finalText = '';
     let model = profile.model;
 
@@ -377,12 +407,8 @@ export class RunEngine {
       };
 
       const { text, calls, stopReason, usage, sessionId: provSession, modelUsed } = await this.consumeProvider(run, adapter, spec, signal);
-      if (usage) {
-        usageTotal.inputTokens += usage.inputTokens;
-        usageTotal.outputTokens += usage.outputTokens;
-        if (usage.costUsd) usageTotal.costUsd = (usageTotal.costUsd ?? 0) + usage.costUsd;
-        this.bus.emit(run.runId, 'usage.updated', { usage: usageTotal });
-      }
+      addUsage(usageTotal, usage);
+      if (usage) this.bus.emit(run.runId, 'usage.updated', { usage: usageTotal });
       if (provSession) providerSessionId = provSession;
       if (modelUsed) model = modelUsed;
 
@@ -465,10 +491,7 @@ export class RunEngine {
           toolRounds: []
         };
         const rep = await this.consumeProvider(run, adapter, repairSpec, signal);
-        if (rep.usage) {
-          usageTotal.inputTokens += rep.usage.inputTokens;
-          usageTotal.outputTokens += rep.usage.outputTokens;
-        }
+        addUsage(usageTotal, rep.usage);
         finalText = rep.text;
         parsedJson = tryParseJson(finalText);
         check = parsedJson.ok ? validateJson(schema, parsedJson.value) : { ok: false, errors: [parsedJson.error!] };
@@ -525,6 +548,9 @@ export class RunEngine {
     let sessionId: string | undefined;
     let modelUsed: string | undefined;
     let stopReason = 'end';
+    let terminated = false;
+    const fail = (message: string, retryable: boolean) =>
+      new FluxGateError('provider.error', message, { retryable, providerId: adapter.info.providerId, runId: run.runId });
 
     const iterator = adapter.execute(spec, {
       signal,
@@ -534,6 +560,8 @@ export class RunEngine {
 
     for await (const ev of iterator) {
       if (signal.aborted) throw abortReason(this.controllers.get(run.runId));
+      // exactly one terminal event: anything after `done` means the adapter broke the stream contract
+      if (terminated) throw fail(`provider sent '${ev.type}' after its terminal event`, false);
       switch (ev.type) {
         case 'text_delta':
           text += ev.text;
@@ -558,6 +586,7 @@ export class RunEngine {
           modelUsed = ev.model;
           break;
         case 'done':
+          terminated = true;
           stopReason = ev.stopReason;
           if (ev.finalText !== undefined && ev.finalText.length > text.length) text = ev.finalText;
           break;
@@ -572,6 +601,13 @@ export class RunEngine {
         }
       }
     }
+    // An adapter that returns quietly after an abort must not turn partial output into a completed run.
+    if (signal.aborted) throw abortReason(this.controllers.get(run.runId));
+    if (!terminated) throw fail('provider stream ended without a terminal event (output may be partial)', true);
+    if (stopReason === 'max_tokens') {
+      throw fail('provider output was truncated at the output token limit; raise maxOutputTokens or shorten the task', false);
+    }
+    if (stopReason === 'error') throw fail('provider reported an error stop without details', false);
     return { text, calls, stopReason, usage, sessionId, modelUsed };
   }
 
@@ -748,6 +784,23 @@ function suppressAutomaticRetry(
 
 function hashStable(v: unknown): string {
   return createHash('sha256').update(stableStringify(v)).digest('hex');
+}
+
+/**
+ * Adds one provider round to the run total. Cached tokens and cost are summed too, and the total only stays
+ * `providerReported` while every round came with a provider-reported usage: a round without usage, or with an
+ * estimate, makes the whole total an estimate.
+ */
+export function addUsage(total: Usage, round: Usage | undefined): void {
+  if (!round) {
+    total.providerReported = false;
+    return;
+  }
+  total.inputTokens += round.inputTokens;
+  total.outputTokens += round.outputTokens;
+  if (round.cachedInputTokens !== undefined) total.cachedInputTokens = (total.cachedInputTokens ?? 0) + round.cachedInputTokens;
+  if (round.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + round.costUsd;
+  if (round.providerReported === false) total.providerReported = false;
 }
 
 function stableStringify(v: unknown): string {

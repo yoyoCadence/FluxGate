@@ -7,6 +7,8 @@ import {
   SessionRecordSchema,
   ApprovalRecordSchema,
   TaskContractSchema,
+  FluxGateError,
+  taskContractProblems,
   ToolDefinitionSchema,
   type AppManifest,
   type ApprovalRecord,
@@ -40,6 +42,9 @@ export class Stores {
         .run(parsed.appId, J(parsed), now, now);
       return parsed;
     },
+    /** Whether the app has a row at all, active or disabled (get() returns active apps only). */
+    exists: (appId: string): boolean =>
+      this.db.sql.prepare('SELECT 1 FROM apps WHERE app_id = ?').get(appId) !== undefined,
     get: (appId: string): AppManifest | null => {
       const row = this.db.sql.prepare('SELECT manifest, status FROM apps WHERE app_id = ?').get(appId) as
         | { manifest: string; status: string }
@@ -161,6 +166,8 @@ export class Stores {
   readonly tasks = {
     upsert: (task: TaskContract): TaskContract => {
       const parsed = TaskContractSchema.parse(task);
+      const problems = taskContractProblems(parsed);
+      if (problems.length) throw new FluxGateError('request.invalid', `invalid task contract ${parsed.taskId}@${parsed.version}: ${problems.join('; ')}`);
       this.db.sql
         .prepare(
           `INSERT INTO tasks (task_id, version, data, updated_at) VALUES (?, ?, ?, ?)
@@ -292,6 +299,22 @@ export class Stores {
       this.db.sql
         .prepare('INSERT INTO run_events (run_id, seq, type, event, ts) VALUES (?, ?, ?, ?, ?)')
         .run(parsed.runId, parsed.seq, parsed.type, J(parsed), parsed.ts);
+    },
+    /**
+     * Allocates the next seq for a run and inserts the event built for it in ONE transaction: if building or
+     * inserting fails, `runs.last_seq` rolls back too, so a failed emit never leaves a permanent gap.
+     */
+    appendNext: (runId: string, build: (seq: number) => RunEvent): RunEvent => {
+      this.db.sql.exec('BEGIN');
+      try {
+        const event = build(this.runs.nextSeq(runId));
+        this.events.append(event);
+        this.db.sql.exec('COMMIT');
+        return event;
+      } catch (err) {
+        this.db.sql.exec('ROLLBACK');
+        throw err;
+      }
     },
     list: (runId: string, afterSeq = 0, limit = 1000): RunEvent[] => {
       const rows = this.db.sql
