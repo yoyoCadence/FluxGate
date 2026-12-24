@@ -135,3 +135,38 @@ describe('JSON Schema validation (draft-07 + 2020-12)', () => {
     expect(checkSchemaCompiles({ type: 'object', properties: { x: { pattern: '[' } } })).toBeTruthy();
   });
 });
+
+describe('JSON Schema with $id', () => {
+  const answer = () => ({ $id: 'https://example.com/answer.json', type: 'object', properties: { a: { type: 'string' } }, required: ['a'] });
+
+  it('can be checked and validated any number of times, as new objects', () => {
+    expect(checkSchemaCompiles(answer())).toBeNull();
+    for (let i = 0; i < 3; i++) {
+      expect(validateJson(answer(), { a: 'x' })).toEqual({ ok: true });
+      expect(validateJson(answer(), {}).ok).toBe(false);
+    }
+    expect(checkSchemaCompiles(answer())).toBeNull();
+  });
+
+  it('two different schemas with the same $id do not collide', () => {
+    const other = { $id: 'https://example.com/answer.json', type: 'object', properties: { n: { type: 'number' } }, required: ['n'] };
+    expect(validateJson(other, { n: 1 })).toEqual({ ok: true });
+    expect(validateJson(answer(), { a: 'x' })).toEqual({ ok: true });
+    expect(validateJson(other, { a: 'x' }).ok).toBe(false);
+  });
+
+  it('2020-12 schemas with $id and a local $ref still work', () => {
+    const s = () => ({
+      $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'https://example.com/list.json',
+      $defs: { item: { type: 'string', format: 'email' } }, type: 'array', items: { $ref: '#/$defs/item' }
+    });
+    expect(validateJson(s(), ['a@example.com'])).toEqual({ ok: true });
+    expect(validateJson(s(), ['nope']).ok).toBe(false);
+    expect(checkSchemaCompiles(s())).toBeNull();
+  });
+
+  it('a broken schema is still reported', () => {
+    expect(checkSchemaCompiles({ type: 'no-such-type' })).toMatch(/type/);
+    expect(validateJson({ type: 'no-such-type' }, 1).errors?.[0]).toMatch(/schema compile error/);
+  });
+});
