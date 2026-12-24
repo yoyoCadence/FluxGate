@@ -57,6 +57,11 @@ export class FluxGateApiError extends Error {
 
 export type ToolHandler = (args: unknown) => Promise<unknown> | unknown;
 
+/** The response body as JSON, or {} when it is not JSON (a proxy's HTML error page, an empty body). */
+async function readJson<T>(res: Response): Promise<T> {
+  return (await res.json().catch(() => ({}))) as T;
+}
+
 export interface RunOptions {
   onEvent?: (event: RunEvent) => void;
   /** Handlers for the app's client-executed tools (registered in the manifest). */
@@ -114,7 +119,7 @@ export class FluxGateClient {
       },
       body: body !== undefined ? JSON.stringify(body) : undefined
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: Parameters<typeof FluxGateApiError.fromShape>[0] };
+    const data = await readJson<{ error?: Parameters<typeof FluxGateApiError.fromShape>[0] }>(res);
     if (!res.ok) {
       throw FluxGateApiError.fromShape(data.error, { code: 'internal.error', message: `HTTP ${res.status}`, status: res.status });
     }
@@ -131,7 +136,7 @@ export class FluxGateClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ credential: this.credential, ttlSeconds })
     });
-    const data = (await res.json()) as { token?: string; expiresAt?: string; error?: { code?: string; message?: string } };
+    const data = await readJson<{ token?: string; expiresAt?: string; error?: { code?: string; message?: string } }>(res);
     if (!res.ok || !data.token) throw new FluxGateApiError(data.error?.code ?? 'auth.invalid_credential', data.error?.message ?? 'token exchange failed', false, res.status);
     this.token = data.token;
     return { token: data.token, expiresAt: data.expiresAt! };
@@ -144,7 +149,7 @@ export class FluxGateClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code, deviceName })
     });
-    const data = (await res.json()) as { credential?: string; error?: { code?: string; message?: string } };
+    const data = await readJson<{ credential?: string; error?: { code?: string; message?: string } }>(res);
     if (!res.ok || !data.credential) throw new FluxGateApiError(data.error?.code ?? 'auth.invalid_credential', data.error?.message ?? 'pairing failed', false, res.status);
     return data.credential;
   }
@@ -222,6 +227,7 @@ export class FluxGateClient {
     let lastSeq = 0;
     const staleAfterMs = opts.staleAfterMs ?? 60_000;
 
+    const self = this;
     return await new Promise<RunResult>((resolve, reject) => {
       let ws: WebSocket | null = null;
       let closed = false;
@@ -229,8 +235,10 @@ export class FluxGateClient {
       let reconnects = 0;
 
       const finish = (fn: () => void) => {
+        if (closed) return;
         closed = true;
         if (staleTimer) clearTimeout(staleTimer);
+        opts.signal?.removeEventListener('abort', onAbort);
         try { ws?.close(); } catch { /* already closed */ }
         fn();
       };
@@ -240,11 +248,17 @@ export class FluxGateClient {
         staleTimer = setTimeout(() => { try { ws?.close(); } catch { /* noop */ } }, staleAfterMs);
       };
 
-      const onAbort = () => {
-        void this.cancelRun(runId, 'aborted by client').catch(() => {});
+      function onAbort() {
+        if (closed) return;
+        void self.cancelRun(runId, 'aborted by client').catch(() => {});
         finish(() => reject(new FluxGateApiError('run.cancelled', 'aborted by client', false, undefined, undefined, { runId })));
-      };
+      }
+      // a signal that was aborted before we started never fires 'abort' again
+      if (opts.signal?.aborted) { onAbort(); return; }
       opts.signal?.addEventListener('abort', onAbort, { once: true });
+
+      // a reply that cannot be sent (the socket closed meanwhile) is not an error of the run: the server asks again
+      const send = (frame: unknown) => { try { ws?.send(JSON.stringify(frame)); } catch { /* reconnect replays the request */ } };
 
       const handleEvent = (event: RunEvent) => {
         if (event.seq <= lastSeq) return;
@@ -260,9 +274,9 @@ export class FluxGateClient {
             void (async () => {
               try {
                 const output = await handler(call.arguments);
-                ws?.send(JSON.stringify({ op: 'tool_result', runId, result: { callId: call.callId, status: 'ok', output } }));
+                send({ op: 'tool_result', runId, result: { callId: call.callId, status: 'ok', output } });
               } catch (err) {
-                ws?.send(JSON.stringify({ op: 'tool_result', runId, result: { callId: call.callId, status: 'error', error: err instanceof Error ? err.message : String(err) } }));
+                send({ op: 'tool_result', runId, result: { callId: call.callId, status: 'error', error: err instanceof Error ? err.message : String(err) } });
               }
             })();
           }
