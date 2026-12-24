@@ -23,6 +23,7 @@
 
 ### Security
 
+- Relay 對未認證與格式錯誤的 frame fail closed：runtime schema 驗證、own-key token 查詢、protocol version 檢查、frame 與佇列上限，以及 callback 邊界錯誤攔截；惡意或損壞的輸入只會結束該連線，不再讓 Relay 或 connector 程序中止。
 - 集中實作 App ∩ Credential effective permissions，統一套用於簽發、HTTP/WS、discovery、routing、approval 與 tool pipeline；Credential 不再能藉 Origin/Profile 覆蓋、Scope 聯集、Tool 漏檢或自訂 rate limit 放寬 App。
 - Credential 簽發、配對建立/兌換與 Rotate 共用 narrowing validation；App environment、併發與 grants 會 fail closed，runtime 仍對舊資料重新取交集。
 - App 端 tool call 現在只有在 schema、permission、scope 與必要人工審批全部通過後，才會透過 `tool.requested` dispatch；審批拒絕或逾時不再讓 SDK 提前執行副作用。
@@ -35,6 +36,7 @@
 - 新增 seq 原子性故障注入、非法 payload 與額外欄位保留測試。
 - 新增 2100+ events 的分頁重播、SDK `allEvents()`、非法 cursor 與 replay/live 交界測試。
 - 新增 provider 終止事件契約測試：缺少 `done`、截斷、`stopReason: error`、終止後事件、取消後安靜返回。
+- 新增 Relay malformed/fuzz frame、繼承鍵 gatewayId、版本不符、超大 frame、中斷上傳，以及 connector 無效 frame 與佇列上限的回歸測試。
 - 新增 allowlist/grant 空陣列、簽發衝突、Manifest 收窄、pairing/rotation、task/profile discovery、routing、HTTP/WS approval、tool exposure/pipeline、同名/多版本 tool policy 與雙層 rate-limit 回歸測試。
 - 新增 client side-effect tool 在 schema、task/credential permission、scope、審批拒絕與逾時時不得 dispatch，以及批准後事件順序的回歸測試。
 - 新增「非冪等工具後 Provider 失敗」、「工具結果未知」及非 retryable fallback 反例，並驗證安全閘門拒絕與冪等工具仍維持原有 retry/fallback。
