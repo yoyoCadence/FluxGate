@@ -125,6 +125,68 @@ describe('end-to-end sample A app (Direct Local Mode)', () => {
     expect(again.output).toBe('echo: replay');
   }, 15_000);
 
+  it('keeps the full error contract in the SDK on every path (run.failed, subscription, HTTP)', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+
+    // run.failed event over WS
+    const err = await client.run({ taskId: 'chat.basic', input: { message: 'MOCK:ERROR:provider.quota_exhausted:false' } }).catch((e) => e);
+    expect(err).toBeInstanceOf(FluxGateApiError);
+    expect(err.code).toBe('provider.quota_exhausted');
+    expect(err.providerId).toBe('mock');
+    expect(err.runId).toMatch(/^run_/);
+    // ...and the same failure read back over REST carries the same fields
+    const { run } = await client.getRun(err.runId);
+    expect(run.error).toMatchObject({ code: err.code, message: err.message, retryable: err.retryable, providerId: err.providerId });
+
+    // subscription error
+    const sub = await client.followRun('run_does_not_exist').catch((e) => e);
+    expect(sub).toBeInstanceOf(FluxGateApiError);
+    expect(sub.code).toBe('run.not_found');
+    expect(sub.runId).toBe('run_does_not_exist');
+
+    // HTTP error keeps status and details
+    const http = await client.getRun('run_does_not_exist').catch((e) => e);
+    expect(http).toBeInstanceOf(FluxGateApiError);
+    expect(http.code).toBe('run.not_found');
+    expect(http.status).toBe(404);
+  }, 15_000);
+  it('replays more than one page of events without gaps (REST, SDK and live subscribe)', async () => {
+    const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
+    const result = await client.run({ taskId: 'chat.basic', input: { message: 'long' } });
+    // stretch the run's log past two store pages
+    for (let i = 0; i < 2100; i++) server.gw.bus.emit(result.runId, 'message.delta', { text: '.' });
+    const lastSeq = (await client.events(result.runId, 0, 1)).lastSeq;
+    expect(lastSeq).toBeGreaterThan(2100);
+    const contiguous = (events: RunEvent[], from: number) => events.every((e, i) => e.seq === from + i);
+
+    // REST: pages report hasMore until the high-water mark
+    const first = await client.events(result.runId, 0);
+    expect(first.events).toHaveLength(1000);
+    expect(first.hasMore).toBe(true);
+    expect(first.nextAfterSeq).toBe(1000);
+    const all = await client.allEvents(result.runId, 0);
+    expect(all).toHaveLength(lastSeq);
+    expect(contiguous(all, 1)).toBe(true);
+    const tail = await client.events(result.runId, lastSeq - 5);
+    expect(tail.events).toHaveLength(5);
+    expect(tail.hasMore).toBe(false);
+
+    // bad cursors are rejected instead of silently replaying from an odd place
+    for (const q of ['afterSeq=-1', 'afterSeq=abc', 'limit=0', 'limit=5000']) {
+      const res = await fetch(`${server.baseUrl}/v1/runs/${result.runId}/events?${q}`, { headers: { authorization: `Bearer ${credential}` } });
+      expect(res.status).toBe(400);
+    }
+
+    // live subscribe: the whole backlog, then the next live event with no jump in seq
+    const seen: RunEvent[] = [];
+    const unsub = server.gw.bus.subscribe(result.runId, (e) => seen.push(e), 0);
+    expect(seen).toHaveLength(lastSeq);
+    server.gw.bus.emit(result.runId, 'message.delta', { text: 'live' });
+    unsub();
+    expect(seen).toHaveLength(lastSeq + 1);
+    expect(contiguous(seen, 1)).toBe(true);
+  }, 30_000);
+
   it('honours Idempotency-Key headers', async () => {
     const client = new FluxGateClient({ baseUrl: server.baseUrl, credential });
     const a = await client.createRun({ taskId: 'chat.basic', input: { message: 'idem' }, idempotencyKey: 'e2e-key' });

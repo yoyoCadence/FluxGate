@@ -150,4 +150,6 @@ GET  /v1/approvals, POST /v1/approvals/:id/resolve(需 scope approvals:resolve)
 WS   /v1/ws?token=…            ops: subscribe/unsubscribe/tool_result/approval/ping
 ```
 
+`GET /v1/runs/:id/events` 一次最多回 1000 筆（`limit` 可設 1–1000）。回應含 `nextAfterSeq` 與 `hasMore`：`hasMore` 為 true 時，用 `afterSeq=nextAfterSeq` 繼續取，直到 `hasMore` 為 false。SDK 的 `allEvents()` 會自動分頁。`afterSeq`／`limit` 不是合法整數時回 400 `request.invalid`。WS `subscribe` 會在伺服器端把整段 backlog 分頁送完，再接上即時事件，seq 不會跳號。
+
 管理(`x-admin-token`,預設僅 loopback):`/admin/api/*` — overview、providers(+test)、profiles、apps、credentials(issue/revoke/rotate)、pairings、tasks、tools(+simulate)、schema-test、test-run、runs、sessions、approvals、usage、audit、settings、relay、diagnostics;`/admin/ws` 為全事件即時串流。

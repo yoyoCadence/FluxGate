@@ -7,6 +7,8 @@ import {
   SessionRecordSchema,
   ApprovalRecordSchema,
   TaskContractSchema,
+  FluxGateError,
+  taskContractProblems,
   ToolDefinitionSchema,
   type AppManifest,
   type ApprovalRecord,
@@ -40,6 +42,9 @@ export class Stores {
         .run(parsed.appId, J(parsed), now, now);
       return parsed;
     },
+    /** Whether the app has a row at all, active or disabled (get() returns active apps only). */
+    exists: (appId: string): boolean =>
+      this.db.sql.prepare('SELECT 1 FROM apps WHERE app_id = ?').get(appId) !== undefined,
     get: (appId: string): AppManifest | null => {
       const row = this.db.sql.prepare('SELECT manifest, status FROM apps WHERE app_id = ?').get(appId) as
         | { manifest: string; status: string }
@@ -161,6 +166,8 @@ export class Stores {
   readonly tasks = {
     upsert: (task: TaskContract): TaskContract => {
       const parsed = TaskContractSchema.parse(task);
+      const problems = taskContractProblems(parsed);
+      if (problems.length) throw new FluxGateError('request.invalid', `invalid task contract ${parsed.taskId}@${parsed.version}: ${problems.join('; ')}`);
       this.db.sql
         .prepare(
           `INSERT INTO tasks (task_id, version, data, updated_at) VALUES (?, ?, ?, ?)

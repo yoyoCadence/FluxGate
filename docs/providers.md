@@ -42,6 +42,17 @@
 4. FluxGate 承諾的邊界:不擷取/轉送/刷新 OAuth token、不模擬私人接口、不逆向未公開協議、不規避限制;登入與憑證儲存完全由官方 CLI 管理。
 5. CLI 升級可能改變 JSONL 事件格式。Adapter 只依官方穩定欄位解析,`checkAvailability` 會回報版本;若解析失敗會得到明確的 `provider.error` 而非靜默錯誤。已驗證版本:Claude Code 2.1.201、codex-cli 0.140.0。
 
+## Adapter 串流契約
+
+每一輪 provider 串流必須以**恰好一個**終止事件結束：`done` 或 `error`。Core 依此判斷：
+
+- 串流結束卻沒有 `done`：視為輸出可能不完整，run 以 `provider.error`（retryable）失敗，不會把部分文字標成完成。
+- `done` 之後還有任何事件：`provider.error`（不可重試）。
+- `stopReason: 'max_tokens'`：輸出被截斷，`provider.error`（不可重試），請調高 `maxOutputTokens` 或縮短任務。`stopReason: 'error'` 同樣失敗。
+- 取消或逾時後 adapter 安靜返回：core 迴圈結束後會再查一次 AbortSignal，run 進入取消／逾時，而不是完成。
+
+OpenAI 的 `response.incomplete`（`max_output_tokens`）回報為 `max_tokens`，其他原因（如內容過濾）與 refusal 回報為 `error`；Anthropic 的 `stop_reason: refusal` 同樣回報為 `error`，`max_tokens` 不再附帶可能被截斷的工具呼叫。
+
 ## Mock Provider
 
 Deterministic、零額度,測試與展示用。以訊息指令控制行為:`MOCK:ERROR:<code>`、`MOCK:SLEEP:<ms>[:text]`、`MOCK:TOOL:<name>:<args>`、`MOCK:JSON:<json>`、`MOCK:BADJSON`,其他輸入回 `echo: <輸入>`(串流)。

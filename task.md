@@ -56,33 +56,23 @@ FG-002 的 guard 僅存在於 live Run 記憶體；若 Gateway 在非冪等工�
 
 `storeOutput:false` 仍把 `message.delta` 與 `run.completed.output` 永久寫入 `run_events`，session history 也無條件保存 input/output；`retentionDays` 沒有 consumer。分離 live fan-out 與 persisted payload，明確定義不可 replay 的敏感內容，加入清除排程與重啟後驗證。
 
-### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消
-
-Adapter iterator 未送 `done` 或 abort 後正常結束時，core 仍可能把 partial output 標成 completed；`max_tokens`、OpenAI `response.incomplete` 與 refusal 未被正確失敗／正規化。要求 exactly one terminal provider event，迴圈結束後重查 AbortSignal，並對 truncated/incomplete 建立封閉錯誤語意與測試。
-
-### FG-007 — P1 — 佇列 pump 必須重查 App／Credential concurrency
-
-`pumpQueue()` 只檢查 global concurrency；App limit=1 且有多個 queued runs 時，第一個結束後可一次啟動多個同 App runs。dequeue 時重新計算每 App/credential active count，並加入三個 runs 與跨 App 公平性測試。
-
-### FG-008 — P1 — 超過 1000 events 的 gapless replay
-
-`RunEventBus.subscribe()` 只讀一次預設上限 1000 的 backlog；較長 run 會永久漏掉後續 persisted events，再直接收到較大的 live seq。實作分頁直到 high-water mark、REST pagination 與 SDK drain loop，測試 1000+ events 和 replay/live 交界。
-
 ### FG-009 — P1 — 收緊 Admin／既有 WebSocket 授權邊界
 
 `/admin/ws` 未套 `adminAllowRemote`／loopback guard 且 token 非 constant-time 比較；Relay 轉送會被 gateway 視為 loopback。既有 App WS 也不會在 credential revoke/disable、token expiry 或 Manifest/Credential 收窄後重新驗證。共用 admin guard、Relay 阻擋 `/admin*`、辨識可信 proxy/relay，並對長連線做有效期、撤銷與 effective-permissions 重驗。
 
 ### FG-010 — P1 — 隔離並校正 CLI subscription providers
 
-Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀取父目錄／其他本機資料；在有真正 read allowlist、OS/container 隔離與最小 child env 前維持預設停用並加強警告。另修正 `codex exec resume` argv 排序、resume 時遺失 system/context/structured instruction、timeout partial output 被當成功及 retryable mapping；為 CLI argv/parser 加 fixture contract tests。
+Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀取父目錄／其他本機資料；在有真正 read allowlist、OS/container 隔離與最小 child env 前維持預設停用並加強警告。另修正 `codex exec resume` argv 排序、resume 時遺失 system/context/structured instruction、~~timeout partial output 被當成功~~（2026-12-23 已修：`CliTimeoutError` → `provider.timeout`）及 retryable mapping；~~為 CLI argv/parser 加 fixture contract tests~~（2026-12-24 已補）。另 2026-12-24：CLI 串流沒有終止事件（Codex `turn.completed`、Claude Code `result`）或非零結束碼時改為失敗，不再把部分輸出當完成。
 
 ### FG-011 — P1 — 為真實 Provider adapters 建立 contract tests
 
 目前 85 個修正後測試主要由 Mock 驅動，OpenAI、Anthropic、Codex、Claude Code 沒有 adapter 專屬測試。以錄製／手寫 fixture 驗證 streaming、tools、usage、session、abort、incomplete、quota/rate-limit 與 malformed native events，不消耗真實額度。
 
+進度（2026-12-23）：OpenAI 與 Anthropic adapter 已有 fixture 測試（`packages/providers/test/`，以本機假 API 讓官方 SDK 走真實 HTTP／SSE 解析）：streaming、model、usage、tool call 與 tool round 重播、structured output 參數、HTTP 錯誤對應、缺 API key、abort。Codex／Claude Code CLI adapter 的 argv／parser fixture 已補（2026-12-24，`packages/providers/test/cliAdapters.test.ts`：串流、usage、resume、output schema、錯誤對應、截斷）。
+
 ### FG-016 — P1 — 強化 Context Protocol 的 schema、ref 與總量邊界
 
-Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
+~~Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外~~（2026-12-24 已修：`file_ref`／`url` 只能有 ref，其他類型只能有 content；builder 遇到缺 content 回 `context.validation_failed`）；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
 
 ### FG-012 — P2 — 修正 facade、Admin UI 與 discovery 一致性
 
@@ -90,7 +80,7 @@ OpenAI facade models 未完整套 effective profile/environment filter，facade 
 
 ### FG-013 — P2 — 補強設定、錯誤映射與 system app lifecycle
 
-Config deep merge 缺 runtime schema與數值範圍；部分封閉 error code 落到 HTTP 500；停用 seeded demo/console app 後重啟可能因 `apps.get()` 隱藏 disabled row 而失敗。加入 config validation、完整 error mapping contract test，並將 system app 的存在性與可停用政策分離。
+Config deep merge 缺 runtime schema與數值範圍；~~部分封閉 error code 落到 HTTP 500~~（2026-12-23 已修：每個代碼都有狀態碼並有 contract test）；~~停用 seeded demo/console app 後重啟可能因 `apps.get()` 隱藏 disabled row 而失敗~~（2026-12-24 已修：seed 改用 `apps.exists()`，停用的內建 App 保持停用、保留編輯、不再重發 demo credential；console 停用時測試台說明原因）。加入 config validation、完整 error mapping contract test，並將 system app 的存在性與可停用政策分離。
 
 ### FG-014 — P2 — Relay backpressure 與資源回收
 
@@ -98,21 +88,24 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 
 ### FG-018 — P2 — 收緊 Task／Tool contract 與版本解析
 
-json/composite task 可缺 output schema、protocolVersion 接受任意值、catalog upsert 未 compile JSON Schema，且不存在的舊 minor 版本可能錯選最新跨-major Task；Tool 也只按 name 取最新版，App `registeredTools` 亦可出現同名多版本而讓 exposure/pipeline 選到不同定義。加入 schema refinements、拒絕或正規化同名 App tool、upsert validation，以及 Task/Tool major pinning／compatible version resolution。
+~~json/composite task 可缺 output schema、protocolVersion 接受任意值、catalog upsert 未 compile JSON Schema，且不存在的舊 minor 版本可能錯選最新跨-major Task~~（2026-12-23 已修 Task 部分：`taskContractProblems()`、`resolveTaskVersion()`）；Tool 也只按 name 取最新版，App `registeredTools` 亦可出現同名多版本而讓 exposure/pipeline 選到不同定義。加入 schema refinements、拒絕或正規化同名 App tool、upsert validation，以及 Task/Tool major pinning／compatible version resolution。
 
 ### FG-019 — P2 — 修正 run quota、usage 與 session accounting
 
-`maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；usage aggregation 固定 `providerReported:true` 且漏 cached tokens；native session resume 只比 providerId，可能跨 profile/model 沿用。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
-
-### FG-020 — P2 — SDK 保留完整錯誤契約
-
-HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 處理 `run.failed` event 時只保留 code/message/retryable，遺失 details、providerId 與 runId；同一錯誤經 REST 與 WS 會得到不同資訊。統一 SDK 的錯誤正規化與型別，為 HTTP、run event、subscription error 加一致性測試。
+`maxRunsPerDay` 只計成功完成的 usage row，失敗／取消與已花費 Provider 額度的 run 可繞過；~~usage aggregation 固定 `providerReported:true` 且漏 cached tokens~~（2026-12-23 已修：`addUsage()`）；~~native session resume 只比 providerId，可能跨 profile/model 沿用~~（2026-12-24 已修：也要同一個 profile 才續用；task／workspace 層級的指紋仍待做）。拆分 accepted-run counter、完整彙總 usage，並以 profile/task/model/workspace fingerprint 限制 resume。
 
 ## Blocked
 
 - 無。
 
 ## Done
+
+### FG-007 — P1 — 佇列 pump 必須重查 App 併發上限（2026-12-24）
+
+- `pumpQueue()` 依序走佇列，每筆重查該 App 已啟動的 runs（`launchedByApp`，記憶體計數）是否已達 `permissions.maxConcurrentRuns`；達上限的留在原位，後面其他 App 的 run 可以先用空出的全域名額。
+- 已取消或已結束的 queued run 直接移出佇列，不會啟動。
+- 回歸測試：`packages/core/test/queuePump.test.ts`（App 上限 1 時四個 runs 依序執行、跨 App 不互卡、忙碌 App 被略過、取消的 queued run 不啟動；修正前 2 項失敗：同時跑到 3 個、忙碌 App 搶到空位）。
+- 未做：Credential 層級的獨立計數。目前與 `schedule()` 相同，以 App 為計數單位、上限取 App ∩ Credential 的 effective 值。
 
 ### FG-015 — P1 — Approval 遵守 run cancellation／deadline（2026-12-23）
 
@@ -126,6 +119,26 @@ HTTP 路徑會把 `error.details` 放入 `FluxGateApiError`，但 `followRun()` 
 - `stores.events.appendNext()` 在同一個 transaction 內配號（`runs.last_seq`）、建構並 INSERT event；任何一步失敗都會 ROLLBACK，不留下永久 seq gap。
 - `RunEventBus.emit()` 在配號前以 `EventPayloads[type]` 驗證 payload；不符合文件形狀直接拋錯且不占 seq。存進資料庫的 payload 維持原樣（不剝除額外欄位）。
 - 回歸測試：`packages/core/test/eventSeq.test.ts`（非法 payload 不占 seq、以佔用下一個 seq 的故障注入驗證 INSERT 失敗後 rollback、額外欄位保留；修正前 2 項失敗）。
+
+### FG-020 — P2 — SDK 保留完整錯誤契約（2026-12-23）
+
+- `FluxGateApiError` 新增 `providerId`、`runId` 與 `fromShape()`；HTTP 錯誤、`run.failed` event、WS subscription error 全部經同一個正規化，保留 code、message、retryable、details、providerId、runId。建構子新增的參數為選填，既有呼叫不受影響。
+- 取消（`run.cancelled`、client abort）也帶上 `runId`。
+- 回歸測試：e2e 比對同一個失敗經 WS 與 REST 的欄位，以及 subscription／HTTP 錯誤（修正前失敗）。
+
+### FG-008 — P1 — 超過 1000 events 的 gapless replay（2026-12-23）
+
+- `RunEventBus.subscribe()` 依 `REPLAY_PAGE`（1000）分頁讀完整段 backlog 才接即時事件；WS 訂閱長 run 不再跳號。
+- `GET /v1/runs/:id/events` 新增 `limit`（1–1000）、`nextAfterSeq` 與 `hasMore`；`afterSeq`／`limit` 非法時回 400。既有欄位不變。
+- SDK 新增 `allEvents()` 分頁讀到底；`followRun()` 斷線補拉改用它。舊伺服器沒有 `hasMore` 時只取一頁，行為與以前相同。
+- 回歸測試：e2e 以 2100+ events 驗證 REST 分頁、SDK drain、非法參數 400、即時訂閱 backlog 與 live 交界 seq 連續。
+
+### FG-006 — P1 — 嚴格處理 provider 終止、截斷與取消（2026-12-23）
+
+- `consumeProvider()` 要求恰好一個終止事件：沒有 `done` → `provider.error`（retryable）；`done` 之後還有事件 → `provider.error`（不可重試）；迴圈結束後重查 AbortSignal，安靜返回的 adapter 不會讓 partial output 變成 completed。
+- `stopReason: 'max_tokens'` 與 `'error'` 一律失敗（`provider.error`，不可重試）。沿用既有錯誤碼，Error Contract 不新增代碼。
+- OpenAI adapter 處理 `response.incomplete`（截斷 → `max_tokens`，其他原因 → error）與 refusal；Anthropic adapter 處理 `stop_reason: refusal`，`max_tokens` 時不送出可能截斷的工具呼叫。
+- 回歸測試：`packages/core/test/providerTerminal.test.ts`（6 項；修正前 5 項失敗）。Adapter 本身的 fixture 測試仍屬 FG-011。
 
 ### FG-003 — P0 — 集中實作 App ∩ Credential effective permissions（2026-07-31）
 

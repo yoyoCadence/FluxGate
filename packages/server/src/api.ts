@@ -1,6 +1,6 @@
 import { FluxGateError, PROTOCOL_VERSION, ToolResultSchema } from '@fluxgate/protocol';
 import type { Gateway, AuthContext } from '@fluxgate/core';
-import { newId, nowIso } from '@fluxgate/core';
+import { newId, nowIso, REPLAY_PAGE } from '@fluxgate/core';
 import { Router, effectiveOrigin, type HttpContext } from './http.js';
 
 /**
@@ -99,8 +99,13 @@ export function registerPublicApi(router: Router, gw: Gateway): void {
     const a = auth(ctx);
     const run = gw.stores.runs.get(ctx.params.id!);
     if (!run || run.appId !== a.app.appId) throw new FluxGateError('run.not_found', 'run not found');
-    const afterSeq = Number(ctx.query.get('afterSeq') ?? '0');
-    return { events: gw.bus.replay(run.runId, afterSeq), lastSeq: run.lastSeq, status: run.status };
+    const afterSeq = intParam(ctx.query.get('afterSeq'), 0, 0, Number.MAX_SAFE_INTEGER, 'afterSeq');
+    const limit = intParam(ctx.query.get('limit'), REPLAY_PAGE, 1, REPLAY_PAGE, 'limit');
+    const events = gw.bus.replay(run.runId, afterSeq, limit);
+    const nextAfterSeq = events.length ? events[events.length - 1]!.seq : afterSeq;
+    // hasMore tells the client to keep paging: the page was full and the run has persisted events beyond it.
+    const hasMore = events.length === limit && nextAfterSeq < run.lastSeq;
+    return { events, lastSeq: run.lastSeq, status: run.status, nextAfterSeq, hasMore };
   });
 
   router.post('/v1/runs/:id/cancel', (ctx) => {
@@ -168,6 +173,16 @@ export function registerPublicApi(router: Router, gw: Gateway): void {
     }
     return { approval: gw.approvals.resolve(approval.approvalId, body.decision, `app:${a.app.appId}`, body.note) };
   });
+}
+
+/** Parses an optional integer query parameter; anything that is not a whole number in [min, max] is a 400. */
+function intParam(raw: string | null, fallback: number, min: number, max: number, name: string): number {
+  if (raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new FluxGateError('request.invalid', `${name} must be an integer between ${min} and ${max}`);
+  }
+  return n;
 }
 
 export function publicRun(run: import('@fluxgate/protocol').RunRecord) {
