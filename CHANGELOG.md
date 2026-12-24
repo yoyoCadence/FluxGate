@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- 帶 `$id` 的 JSON Schema（Task 的 input／output／context schema、Tool schema）只能編譯一次：寫入時檢查過、或同一 Task 從資料庫再讀一次後，之後每次驗證都失敗成 `schema compile error: … already exists`；不同 App 用相同 `$id` 的 schema 也會互相衝突。現在每個 schema 在自己的 Ajv 中編譯，相同內容共用快取。
 - SDK `followRun` 收到已經 abort 的 `AbortSignal` 時立即取消 run、不再開 WebSocket 等到逾時；run 結束後再 abort 不會再送出取消請求。Client tool 的結果若在連線已關閉時才回來，不再拋出未處理的 promise rejection（重連後伺服器會再要一次）。`exchangeToken` 與 `pair` 遇到非 JSON 的錯誤頁（例如 relay 或 proxy 的 502）改丟 `FluxGateApiError`，與一般請求一致。SDK 首次有單元測試（`packages/sdk/test/sdk.test.ts`）。
 - Context item 必須剛好有 content 或 ref 其中一個，且與類型相符：`file_ref`／`url` 帶 ref，其他類型帶 content；不符的 run request 回 `request.invalid`。缺 content 的項目不再讓 context builder 丟出未處理的例外，改回 `context.validation_failed`（FG-016 的一部分）。
 - Session 只在建立它的同一個 Connection Profile 上續用 provider 原生 session；同一 provider 的另一個 profile（可能是別的模型、帳號或 workspace）會開新的 session，不再沿用舊的（FG-019 的一部分）。
