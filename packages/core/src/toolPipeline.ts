@@ -44,6 +44,8 @@ export interface ToolCallEnvironment {
   approvalMode: TaskContract['approval']['mode'];
   approvalTimeoutMs: number;
   signal: AbortSignal;
+  /** Called with true while the call waits for a human decision, then false. */
+  onApprovalWait?: (waiting: boolean) => void;
   /** Called after every safety gate passes, before any runtime can observe or execute the call. */
   onExecutionStarted?: (call: ToolCall, def: ToolDefinition) => void;
   /** Dispatches a call to the connected app client/backend and awaits its result. */
@@ -109,14 +111,21 @@ export class ToolPipeline {
     const needsApproval =
       env.approvalMode === 'always' || (env.approvalMode === 'tools_with_side_effects' && toolNeedsApproval(def));
     if (needsApproval) {
-      const decision = await this.approvals.request({
-        runId: env.runId,
-        appId: env.app.appId,
-        kind: 'tool_call',
-        reason: `Tool '${call.name}' (${def.sideEffects ? 'has side effects' : 'approval required by policy'})`,
-        subject: { call: redactValue({ name: call.name, arguments: call.arguments }) },
-        timeoutMs: env.approvalTimeoutMs
-      });
+      env.onApprovalWait?.(true);
+      let decision: Awaited<ReturnType<ApprovalManager['request']>>;
+      try {
+        decision = await this.approvals.request({
+          runId: env.runId,
+          appId: env.app.appId,
+          kind: 'tool_call',
+          reason: `Tool '${call.name}' (${def.sideEffects ? 'has side effects' : 'approval required by policy'})`,
+          subject: { call: redactValue({ name: call.name, arguments: call.arguments }) },
+          timeoutMs: env.approvalTimeoutMs,
+          signal: env.signal
+        });
+      } finally {
+        env.onApprovalWait?.(false);
+      }
       if (decision !== 'approved') {
         const status = decision === 'timeout' ? 'timeout' : 'denied';
         return this.audit(env, call, { callId: call.callId, status, error: `approval ${decision}` }, `approval.${decision}`, true);

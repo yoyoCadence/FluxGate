@@ -70,10 +70,6 @@ Codex `read-only` sandbox 仍允許讀檔，空 workspace 不能證明無法讀�
 
 進度（2026-12-23）：OpenAI 與 Anthropic adapter 已有 fixture 測試（`packages/providers/test/`，以本機假 API 讓官方 SDK 走真實 HTTP／SSE 解析）：streaming、model、usage、tool call 與 tool round 重播、structured output 參數、HTTP 錯誤對應、缺 API key、abort。Codex／Claude Code CLI adapter 的 argv／parser fixture 已補（2026-12-24，`packages/providers/test/cliAdapters.test.ts`：串流、usage、resume、output schema、錯誤對應、截斷）。
 
-### FG-015 — P1 — Approval 必須遵守 run cancellation／deadline
-
-Approval waiter 未接 `AbortSignal`，run timeout 可被較長的 approval timeout 拖延；run 也未進入宣告的 `awaiting_approval` 狀態。讓 cancellation/deadline 立即解除 waiter、更新 approval 與 run 狀態，並在 crash recovery 收斂 orphan approvals。
-
 ### FG-016 — P1 — 強化 Context Protocol 的 schema、ref 與總量邊界
 
 ~~Context schema 未強制 content/ref 互斥且至少一個，合法缺值可在 builder 造成例外~~（2026-12-24 已修：`file_ref`／`url` 只能有 ref，其他類型只能有 content；builder 遇到缺 content 回 `context.validation_failed`）；ref 未一致套 redaction/truncation，custom regex 與總 prompt 大小亦無界。加入 schema refinement、ref/URL 安全處理、safe pattern 限制，以及 item/char/token 總預算。
@@ -110,6 +106,13 @@ pending HTTP/WS map、尚未開啟的 local WS queue 與 response streaming 缺�
 - 已取消或已結束的 queued run 直接移出佇列，不會啟動。
 - 回歸測試：`packages/core/test/queuePump.test.ts`（App 上限 1 時四個 runs 依序執行、跨 App 不互卡、忙碌 App 被略過、取消的 queued run 不啟動；修正前 2 項失敗：同時跑到 3 個、忙碌 App 搶到空位）。
 - 未做：Credential 層級的獨立計數。目前與 `schedule()` 相同，以 App 為計數單位、上限取 App ∩ Credential 的 effective 值。
+
+### FG-015 — P1 — Approval 遵守 run cancellation／deadline（2026-12-23）
+
+- `ApprovalManager.request()` 接收 run 的 `AbortSignal`：取消或 run deadline 到時立即結束等待，審批記錄以 `timeout`（`system:run-ended`）關閉，run 以自己的原因（`run.cancelled`／`run.timeout`）結束，不再被較長的 approval timeout 拖住。
+- 工具呼叫等待審批時 run 進入 `awaiting_approval`，結束後回到 `running`；已結束的 run 不會被改回。
+- `recoverInterrupted()` 先關閉重啟後沒有人在等的 pending approvals（`system:recovery`）。
+- 回歸測試：`packages/core/test/approvalAbort.test.ts`（4 項；修正前全部失敗）。
 
 ### FG-017 — P1 — Event seq 配號與持久化原子化（2026-12-23）
 
