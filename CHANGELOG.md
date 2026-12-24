@@ -15,9 +15,6 @@
 - 封閉 Error Contract 的每個代碼都有對應的 HTTP 狀態碼；過去 `tool.permission_denied`、`approval.denied`、`run.timeout` 等 14 個代碼會回 500（FG-013 的一部分）。`ERROR_STATUS` 以 `Record<ErrorCode, number>` 型別強制完整，並有 contract test。
 - Codex 與 Claude Code CLI 因逾時被終止時，已輸出的部分內容不再被當成完整回覆；改回 `provider.timeout`（可重試）（FG-010 的一部分）。
 - 請求不存在的 Task 版本時，改用同 major 中不舊於請求的最新版本，不再拿最新的跨 major 版本後報錯；寫入 Task Contract 時檢查 protocolVersion、`json` 模式必須有 `outputSchema`、各 JSON Schema 能編譯。已存在資料庫的 Task 照常讀取（FG-018 的 Task 部分）。
-
-### Fixed
-
 - Admin UI 在 HTTPS 下改用 `wss://` 開 WebSocket，不再被瀏覽器當成 mixed content 擋下（FG-012 的一部分）。
 - Event seq 配號與寫入改在同一個 transaction，寫入失敗不再留下永久 seq gap；payload 依 `EventPayloads` 驗證，不合形狀的事件在配號前被拒（FG-017）。
 - SDK 的 `FluxGateApiError` 在 HTTP、`run.failed` 與 WS 訂閱錯誤三條路徑都保留 `details`、`providerId`、`runId`（FG-020）。
